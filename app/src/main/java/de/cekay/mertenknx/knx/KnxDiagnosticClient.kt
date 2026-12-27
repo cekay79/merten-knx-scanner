@@ -2,15 +2,19 @@ package de.cekay.mertenknx.knx
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.SystemClock
 import de.cekay.mertenknx.logging.LogLevel
 import de.cekay.mertenknx.logging.RemoteDebugLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -47,7 +51,7 @@ object KnxDiagnosticClient {
             sock.soTimeout = 1600
             lan.network?.bindSocket(sock)
             sock.bind(InetSocketAddress(bindAddr, 0))
-            val targetAddr = InetAddress.getByName(device.ipAddress)
+            val targetAddr = gatewayAddress(device)
             val connectReq = KnxProtocolParser.buildTunnelConnectRequest(localIpBytes, sock.localPort)
             sock.send(DatagramPacket(connectReq, connectReq.size, targetAddr, device.port))
 
@@ -60,7 +64,9 @@ object KnxDiagnosticClient {
                 val pkt = DatagramPacket(buf, buf.size)
                 sock.receive(pkt)
                 latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-                parsedResp = KnxProtocolParser.parseConnectResponse(pkt.data, pkt.length)
+                if (pkt.address == targetAddr && pkt.port == device.port) {
+                    parsedResp = KnxProtocolParser.parseConnectResponse(pkt.data, pkt.length)
+                }
             } catch (_: SocketTimeoutException) {
                 val natReq = KnxProtocolParser.buildTunnelConnectRequest(byteArrayOf(0, 0, 0, 0), 0)
                 sock.soTimeout = 1100
@@ -68,7 +74,9 @@ object KnxDiagnosticClient {
                 val pkt2 = DatagramPacket(buf, buf.size)
                 sock.receive(pkt2)
                 latencyMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
-                parsedResp = KnxProtocolParser.parseConnectResponse(pkt2.data, pkt2.length)
+                if (pkt2.address == targetAddr && pkt2.port == device.port) {
+                    parsedResp = KnxProtocolParser.parseConnectResponse(pkt2.data, pkt2.length)
+                }
             }
 
             if (parsedResp == null) {
@@ -157,179 +165,232 @@ object KnxDiagnosticClient {
         }
     }
 
+    private fun gatewayAddress(device: DiscoveredKnxDevice): InetAddress {
+        require(NetworkEnvironmentInspector.isValidTargetIpv4(device.ipAddress) && device.port in 1..65535) {
+            "Ungültige lokale Gateway-Adresse"
+        }
+        return InetAddress.getByAddress(requireNotNull(NetworkEnvironmentInspector.ipv4ToBytes(device.ipAddress)))
+    }
+
     /**
-     * Opens a strictly READ-ONLY live KNX Bus Monitor stream against [device].
-     * Tries KNXnet/IP Tunneling (LINKLAYER) first; if busy or routing-only, automatically listens to
-     * KNXnet/IP Routing multicast (224.0.23.12:3671 / device.multicastAddress).
-     * Never writes or sends any cEMI telegrams onto the KNX bus.
+     * One session. Only KNXnet/IP connection management and transport ACKs are sent.
+     * Failure ends the flow after a disconnected event. The service owns retry and backoff.
      */
     fun observeReadOnlyBusMonitor(
         context: Context,
         device: DiscoveredKnxDevice
-    ): Flow<BusMonitorEvent> = flow {
+    ): Flow<BusMonitorEvent> = flow<BusMonitorEvent> {
         val lan = NetworkEnvironmentInspector.inspectActiveLan(context)
-        val localIpBytes = NetworkEnvironmentInspector.ipv4ToBytes(lan.snapshot.localIpv4)
-            ?: byteArrayOf(0, 0, 0, 0)
-        val targetAddr = InetAddress.getByName(device.ipAddress)
-
-        // 1. Attempt read-only Tunneling connection first if supported
-        if (device.supportsTunnelling) {
-            emit(BusMonitorEvent.StatusChanged("Verbinde Read-Only Tunnel mit ${device.ipAddress}:${device.port}...", false))
-            val sock = DatagramSocket(null)
-            var activeChannelId: Int? = null
-            try {
-                val bindAddr = requireNotNull(lan.localAddress) { "Kein lokales Netz verfügbar" }
-                sock.soTimeout = 1200
-                lan.network?.bindSocket(sock)
-                sock.bind(InetSocketAddress(bindAddr, 0))
-                val req = KnxProtocolParser.buildTunnelConnectRequest(localIpBytes, sock.localPort)
-                sock.send(DatagramPacket(req, req.size, targetAddr, device.port))
-
-                val hsBuf = ByteArray(512)
-                val hsPkt = DatagramPacket(hsBuf, hsBuf.size)
-                val resp = try {
-                    sock.receive(hsPkt)
-                    KnxProtocolParser.parseConnectResponse(hsPkt.data, hsPkt.length)
-                } catch (_: SocketTimeoutException) {
-                    null
-                }
-
-                if (resp != null && resp.statusCode == 0x00) {
-                    activeChannelId = resp.channelId
-                    emit(
-                        BusMonitorEvent.StatusChanged(
-                            "Live-Bus-Monitor aktiv (Read-Only Tunnel #${resp.channelId}" +
-                                "${resp.assignedIndividualAddress?.let { ", IA $it" }.orEmpty()}) — Betätige einen Merten-Taster!",
-                            true
-                        )
-                    )
-                    RemoteDebugLogger.log(
-                        LogLevel.INFO,
-                        "BusMonitor",
-                        "Read-Only Tunnel #${resp.channelId} auf ${device.ipAddress} geöffnet."
-                    )
-
-                    sock.soTimeout = 1000
-                    var lastHeartbeatAt = System.currentTimeMillis()
-                    val rxBuf = ByteArray(1500)
-
-                    while (currentCoroutineContext().isActive) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastHeartbeatAt >= 25_000L) {
-                            val hb = KnxProtocolParser.buildConnectionStateRequest(
-                                channelId = resp.channelId,
-                                localIpv4 = localIpBytes,
-                                localPort = sock.localPort
-                            )
-                            runCatching { sock.send(DatagramPacket(hb, hb.size, targetAddr, device.port)) }
-                            lastHeartbeatAt = now
-                        }
-
-                        try {
-                            val pkt = DatagramPacket(rxBuf, rxBuf.size)
-                            sock.receive(pkt)
-                            val (env, telegram) = KnxProtocolParser.parseTunnellingOrRoutingTelegram(pkt.data, pkt.length)
-                            if (env != null) {
-                                // Send mandatory TUNNELLING_ACK so the gateway continues delivering frames
-                                val ack = KnxProtocolParser.buildTunnellingAck(env.channelId, env.sequenceCounter)
-                                runCatching { sock.send(DatagramPacket(ack, ack.size, pkt.address, pkt.port)) }
-                            }
-                            if (telegram != null) {
-                                emit(BusMonitorEvent.TelegramReceived(telegram))
-                            }
-                        } catch (_: SocketTimeoutException) {
-                            // Normal idle bus period
-                        }
-                    }
+        val local = requireNotNull(lan.localAddress) { "Kein lokales Netz verfügbar" }
+        val gateway = gatewayAddress(device)
+        val tunnel = device.serviceFamilies.any { it.familyId == 0x04 && !it.requiresSecurity }
+        val routing = device.serviceFamilies.any { it.familyId == 0x05 && !it.requiresSecurity }
+        if (!tunnel && !routing) {
+            val reason = if (device.supportsTunnelling || device.supportsRouting) {
+                "KNX IP Secure erforderlich. Verschlüsselte Aufzeichnung wird nicht unterstützt."
+            } else "Keine unterstützte Monitor-Verbindung gemeldet."
+            emit(BusMonitorEvent.StatusChanged(reason, false))
+            return@flow
+        }
+        if (tunnel) {
+            val control = InetSocketAddress(gateway, device.port)
+            emit(BusMonitorEvent.StatusChanged("Verbinde mit ${device.ipAddress} …", false))
+            DatagramSocket(null).use { socket ->
+                socket.soTimeout = 500
+                lan.network?.bindSocket(socket)
+                socket.bind(InetSocketAddress(local, 0))
+                val response = socket.openTunnel(control, local.address)
+                if (response != null && response.statusCode == 0) {
+                    monitorTunnel(socket, control, local.address, response)
                     return@flow
-                } else {
-                    val reason = resp?.statusMessage ?: "Keine Tunnelantwort. Direkte Erreichbarkeit prüfen."
-                    emit(BusMonitorEvent.StatusChanged(reason, false))
-                    if (!device.supportsRouting) return@flow
                 }
-            } finally {
-                if (activeChannelId != null) {
-                    val disc = KnxProtocolParser.buildDisconnectRequest(
-                        channelId = activeChannelId,
-                        localIpv4 = localIpBytes,
-                        localPort = sock.localPort
-                    )
-                    runCatching { sock.send(DatagramPacket(disc, disc.size, targetAddr, device.port)) }
-                    RemoteDebugLogger.log(
-                        LogLevel.INFO,
-                        "BusMonitor",
-                        "Read-Only Tunnel #$activeChannelId auf ${device.ipAddress} sauber getrennt."
-                    )
-                }
-                runCatching { sock.close() }
+                val reason = response?.statusMessage ?: "Keine Antwort auf die Tunnelanfrage."
+                emit(BusMonitorEvent.StatusChanged(reason, false))
             }
         }
-
-        if (!device.supportsRouting) {
-            emit(BusMonitorEvent.StatusChanged("Keine unterstützte Monitor-Verbindung gemeldet.", false))
-            return@flow
+        if (routing) monitorRouting(context, lan, device.multicastAddress, gateway)
+    }.catch { failure ->
+        // Flow.catch preserves downstream failures and coroutine cancellation.
+        if (failure !is IOException && failure !is SecurityException && failure !is IllegalArgumentException) {
+            throw failure
         }
-        // 2. Fallback / Routing Mode: Passive Multicast listener on 224.0.23.12:3671 (or custom routing multicast IP)
-        val routingIp = device.multicastAddress.takeIf {
-            it.startsWith("224.") || it.startsWith("239.")
-        } ?: KnxProtocolParser.KNX_MULTICAST_IP
+        val detail = failure.message ?: failure.javaClass.simpleName
+        emit(BusMonitorEvent.StatusChanged("KNX-Verbindung unterbrochen · $detail", false))
+    }.flowOn(Dispatchers.IO)
 
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val mLock = wifiManager?.createMulticastLock("merten-knx-busmonitor-lock")?.apply {
-            setReferenceCounted(false)
-            runCatching { acquire() }
+    private fun DatagramSocket.sendTo(endpoint: InetSocketAddress, data: ByteArray) {
+        send(DatagramPacket(data, data.size, endpoint))
+    }
+
+    private fun DatagramSocket.nextPacket(buffer: ByteArray): DatagramPacket? = try {
+        DatagramPacket(buffer, buffer.size).also { receive(it) }
+    } catch (_: SocketTimeoutException) {
+        null // Idle bus. Poll the session timer and coroutine cancellation again.
+    }
+
+    private suspend fun DatagramSocket.openTunnel(
+        control: InetSocketAddress,
+        localIp: ByteArray
+    ): ParsedConnectResponse? {
+        sendTo(control, KnxProtocolParser.buildTunnelConnectRequest(localIp, localPort))
+        val deadline = SystemClock.elapsedRealtime() + 10_000L
+        val buffer = ByteArray(512)
+        while (currentCoroutineContext().isActive && SystemClock.elapsedRealtime() < deadline) {
+            val packet = nextPacket(buffer) ?: continue
+            if (packet.socketAddress != control) continue
+            KnxProtocolParser.parseConnectResponse(buffer, packet.length)?.let { return it }
         }
+        return null
+    }
 
-        var opened: MulticastSocket? = null
-        val mSock = runCatching {
-            MulticastSocket(null).apply {
-                opened = this
-                reuseAddress = true
-                soTimeout = 1000
-                bind(InetSocketAddress(KnxProtocolParser.KNX_PORT))
-                lan.network?.bindSocket(this)
-                val group = InetAddress.getByName(routingIp)
-                if (lan.networkInterface != null) {
-                    joinGroup(InetSocketAddress(group, KnxProtocolParser.KNX_PORT), lan.networkInterface)
-                } else {
-                    @Suppress("DEPRECATION")
-                    joinGroup(group)
-                }
-            }
-        }.getOrElse { err ->
-            opened?.close()
-            runCatching { if (mLock?.isHeld == true) mLock.release() }
-            emit(
-                BusMonitorEvent.StatusChanged(
-                    "Bus-Monitor konnte nicht gebunden werden: ${err.message}",
-                    false
-                )
-            )
-            return@flow
-        }
-
+    private suspend fun FlowCollector<BusMonitorEvent>.monitorTunnel(
+        socket: DatagramSocket,
+        control: InetSocketAddress,
+        localIp: ByteArray,
+        response: ParsedConnectResponse
+    ) {
+        val channel = response.channelId
+        var remoteClosed = false
         try {
-            emit(
-                BusMonitorEvent.StatusChanged(
-                    "Passiver KNX IP-Routing-Monitor aktiv ($routingIp:${KnxProtocolParser.KNX_PORT}) — lausche auf Telegramme...",
-                    true
-                )
-            )
-            val rxBuf = ByteArray(1500)
+            val session = MonitorTunnel(control, response, SystemClock.elapsedRealtime())
+            val heartbeat = KnxProtocolParser.buildConnectionStateRequest(channel, localIp, socket.localPort)
+            val buffer = ByteArray(1500)
+            emit(BusMonitorEvent.StatusChanged("KNX-Tunnel #$channel aktiv · nur Empfang", true))
             while (currentCoroutineContext().isActive) {
-                try {
-                    val pkt = DatagramPacket(rxBuf, rxBuf.size)
-                    mSock.receive(pkt)
-                    val (_, telegram) = KnxProtocolParser.parseTunnellingOrRoutingTelegram(pkt.data, pkt.length)
-                    if (telegram != null) {
-                        emit(BusMonitorEvent.TelegramReceived(telegram))
+                when (session.heartbeat(SystemClock.elapsedRealtime())) {
+                    MonitorTunnel.Pulse.SEND -> socket.sendTo(control, heartbeat)
+                    MonitorTunnel.Pulse.FAILED -> {
+                        emit(BusMonitorEvent.StatusChanged("KNX-Tunnel #$channel reagiert nicht mehr.", false))
+                        return
                     }
-                } catch (_: SocketTimeoutException) {
+                    MonitorTunnel.Pulse.WAIT -> Unit
+                }
+                val packet = socket.nextPacket(buffer) ?: continue
+                val sender = packet.socketAddress
+                if (sender == control) {
+                    if (KnxProtocolParser.isDisconnectRequest(buffer, packet.length, channel)) {
+                        remoteClosed = true
+                        socket.sendTo(control, KnxProtocolParser.buildDisconnectResponse(channel))
+                        emit(BusMonitorEvent.StatusChanged("Gateway hat Tunnel #$channel getrennt.", false))
+                        return
+                    }
+                    val status = KnxProtocolParser.connectionStatus(buffer, packet.length, channel)
+                    if (status != null) {
+                        session.onHeartbeat(status, SystemClock.elapsedRealtime())
+                        continue
+                    }
+                }
+                if (sender != session.dataEndpoint) continue
+                val frame = KnxProtocolParser.parseTunnellingOrRoutingTelegram(buffer, packet.length).first ?: continue
+                val result = session.receive(frame)
+                if (result == MonitorTunnel.Receive.IGNORE) continue
+                socket.sendTo(session.dataEndpoint, KnxProtocolParser.buildTunnellingAck(channel, frame.sequenceCounter))
+                if (result == MonitorTunnel.Receive.NEW && frame.telegram != null) {
+                    emit(BusMonitorEvent.TelegramReceived(frame.telegram))
                 }
             }
         } finally {
-            runCatching { mSock.close() }
-            runCatching { if (mLock?.isHeld == true) mLock.release() }
+            if (!remoteClosed) runCatching {
+                socket.sendTo(control, KnxProtocolParser.buildDisconnectRequest(channel, localIp, socket.localPort))
+            }
         }
-    }.flowOn(Dispatchers.IO)
+    }
+
+    private suspend fun FlowCollector<BusMonitorEvent>.monitorRouting(
+        context: Context,
+        lan: ResolvedLanBinding,
+        multicastIp: String,
+        gateway: InetAddress
+    ) {
+        val group = NetworkEnvironmentInspector.ipv4ToBytes(multicastIp)?.let { InetAddress.getByAddress(it) }
+            ?.takeIf { it.isMulticastAddress } ?: InetAddress.getByName(KnxProtocolParser.KNX_MULTICAST_IP)
+        val networkInterface = requireNotNull(lan.networkInterface) { "Keine lokale Multicast-Schnittstelle" }
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val lock = if (lan.snapshot.transportLabel == "WLAN") wifi?.createMulticastLock("knx-monitor") else null
+        try {
+            lock?.acquire()
+            MulticastSocket(null).use { socket ->
+                socket.reuseAddress = true
+                socket.soTimeout = 500
+                lan.network?.bindSocket(socket)
+                socket.bind(InetSocketAddress(KnxProtocolParser.KNX_PORT))
+                socket.joinGroup(InetSocketAddress(group, KnxProtocolParser.KNX_PORT), networkInterface)
+                emit(BusMonitorEvent.StatusChanged("Passiver Empfang · KNX-Routing ${group.hostAddress}", true))
+                var checkNetworkAt = SystemClock.elapsedRealtime() + 15_000L
+                val buffer = ByteArray(1500)
+                while (currentCoroutineContext().isActive) {
+                    // Routing has no heartbeat. A quiet bus is normal, loss of our interface is not.
+                    val now = SystemClock.elapsedRealtime()
+                    if (now >= checkNetworkAt) {
+                        val current = NetworkEnvironmentInspector.inspectActiveLan(context)
+                        if (current.network != lan.network || current.localAddress != lan.localAddress ||
+                            current.networkInterface != networkInterface) {
+                            emit(BusMonitorEvent.StatusChanged("Lokale Netzwerkverbindung hat sich geändert.", false))
+                            return
+                        }
+                        checkNetworkAt = now + 15_000L
+                    }
+                    val packet = socket.nextPacket(buffer) ?: continue
+                    if (packet.address != gateway ||
+                        KnxProtocolParser.monitorService(buffer, packet.length) != KnxProtocolParser.SERVICE_ROUTING_INDICATION
+                    ) continue
+                    val telegram = KnxProtocolParser.parseCemiTelegram(buffer, 6, packet.length, "IP-Routing")
+                    if (telegram != null) emit(BusMonitorEvent.TelegramReceived(telegram))
+                }
+            }
+        } finally {
+            runCatching { if (lock?.isHeld == true) lock.release() }
+        }
+    }
+}
+
+/** Per-connection receive counter and monotonic timeout state. No device or socket needed in tests. */
+internal class MonitorTunnel(
+    control: InetSocketAddress,
+    response: ParsedConnectResponse,
+    openedAt: Long
+) {
+    enum class Pulse { WAIT, SEND, FAILED }
+    enum class Receive { NEW, DUPLICATE, IGNORE }
+
+    init {
+        // A data port can differ, but never redirect ACKs to a different host.
+        require(response.dataEndpointIp == null || response.dataEndpointIp == control.address.hostAddress) {
+            "Abweichende IP-Adresse für Tunneldaten"
+        }
+    }
+
+    val dataEndpoint = InetSocketAddress(control.address, response.dataEndpointPort ?: control.port)
+    private val channel = response.channelId
+    private var expected = 0
+    private var previous: Int? = null
+    private var dueAt = openedAt + 60_000L
+    private var attempts = 0
+
+    fun receive(frame: ParsedTunnellingEnvelope): Receive {
+        if (frame.channelId != channel) return Receive.IGNORE
+        if (frame.sequenceCounter == previous) return Receive.DUPLICATE
+        if (frame.sequenceCounter != expected) return Receive.IGNORE
+        previous = expected
+        expected = (expected + 1) and 0xFF
+        return Receive.NEW
+    }
+
+    fun heartbeat(now: Long): Pulse {
+        if (now < dueAt) return Pulse.WAIT
+        if (attempts == 4) return Pulse.FAILED
+        attempts++
+        dueAt = now + 10_000L
+        return Pulse.SEND
+    }
+
+    fun onHeartbeat(status: Int, now: Long) {
+        if (attempts == 0) return
+        if (status == 0) {
+            attempts = 0
+            dueAt = now + 60_000L
+        } else {
+            dueAt = now
+        }
+    }
 }

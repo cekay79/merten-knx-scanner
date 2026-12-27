@@ -1,1 +1,1 @@
-Verbesserte Suche nach InSideControl-Gateways mit alter IP im selben LAN. Neue Hinweise zu fremden Subnetzen, KNX-Antworten und WLAN-Problemen.
+Neu unter „Lernen“ – 24 Stunden passiv mithören oder Gruppenadressen gezielt mit einem Taster zuordnen. Live-Bus und Lernmodi laufen auch bei ausgeschaltetem Display im Vordergrunddienst. Lokale Zuordnungen, automatische Wiederverbindung und Stopp über die Benachrichtigung.

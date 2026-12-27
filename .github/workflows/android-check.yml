@@ -15,7 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,7 +40,27 @@ jobs:
           }
           JSON
       - name: Run unit tests and assemble debug app
-        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify foreground recording through HOME, display sleep and notification stop
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chown "$USER" /dev/kvm
+          image="system-images;android-35;google_apis;x86_64"
+          sdkmanager --install emulator "$image" > "$RUNNER_TEMP/sdk.log" || { tail -c 1500 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          echo no | avdmanager create avd --force --name knx --package "$image"
+          emulator -avd knx -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics -gpu swiftshader_indirect -cores 2 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          timeout 240 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done' || { tail -80 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w de.cekay.mertenknx.test/de.cekay.mertenknx.learning.OfflineRunner | tee "$RUNNER_TEMP/test.log"
+          grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/test.log" || { adb logcat -d -t 200; exit 1; }
       - name: Summarize test results
         if: always()
         run: |
