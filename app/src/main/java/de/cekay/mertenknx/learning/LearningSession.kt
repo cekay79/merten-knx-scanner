@@ -1,5 +1,9 @@
 package de.cekay.mertenknx.learning
 
+import de.cekay.mertenknx.control.ControlItem
+import de.cekay.mertenknx.control.ControlKind
+import de.cekay.mertenknx.control.ControlPolicy
+import de.cekay.mertenknx.control.Permission
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,10 +24,12 @@ data class LearningState(
     val remainingSeconds: Int = 0,
     val groups: List<GroupStats> = emptyList(),
     val assignments: List<Assignment> = emptyList(),
+    val permissions: Map<String, Permission> = emptyMap(),
     val draft: Assignment? = null,
     val captureSeconds: Int = 0,
     val candidates: List<LearningCandidate> = emptyList(),
     val error: String? = null,
+    val storageError: String? = null,
     val loading: Boolean = false
 )
 
@@ -66,8 +72,11 @@ internal class LearningSession {
     }
 
     fun loaded(inventory: Inventory) {
-        data = data.copy(groups = inventory.groups, assignments = inventory.assignments, loading = false)
+        data = data.copy(groups = inventory.groups, assignments = inventory.assignments,
+            permissions = inventory.permissions, loading = false)
     }
+
+    fun storageError(message: String?) { data = data.copy(storageError = message) }
 
     fun error(message: String) { data = data.copy(error = message) }
 
@@ -123,8 +132,44 @@ internal class LearningSession {
             data = data.copy(candidates = LearningEngine.rank(window, checkNotNull(data.draft).type))
         }
         if (data.mode == SessionMode.PASSIVE || captureUntil != 0L) {
-            data = data.copy(groups = LearningEngine.observe(data.groups, tg))
+            observe(tg)
         }
+    }
+
+    // During control only update already mapped addresses. Never infer a new permission.
+    fun observeMapped(tg: KnxBusTelegram) {
+        if (!data.active && !data.loading && data.assignments.any { it.address == tg.destinationAddress }) {
+            observe(tg)
+        }
+    }
+
+    private fun observe(tg: KnxBusTelegram) {
+        val groups = LearningEngine.observe(data.groups, tg)
+        if (groups === data.groups) return
+        val address = tg.destinationAddress
+        var approvals = data.permissions
+        val grant = approvals[address]
+        val mapping = data.assignments.firstOrNull { it.address == address }
+        if (grant != null && (mapping == null || ControlPolicy.compatible(mapping, groups.first()) != grant.kind)) {
+            approvals = approvals - address
+        }
+        // An evicted observation must not silently unlock a future observation of the same address.
+        if (data.groups.size == LearningEngine.MAX_GROUPS) {
+            val oldest = data.groups.last().address
+            if (oldest in approvals && groups.none { it.address == oldest }) approvals = approvals - oldest
+        }
+        data = data.copy(groups = groups, permissions = approvals)
+    }
+
+    fun approve(item: ControlItem, kind: ControlKind?): Boolean {
+        if (data.active || data.loading) return false
+        val current = ControlPolicy.current(data, item) ?: return false
+        if (kind != null && (kind !in current.options || kind !in item.options)) return false
+        val address = current.assignment.address
+        val updated = if (kind == null) data.permissions - address
+            else data.permissions + (address to Permission(current.gatewayKey, kind))
+        data = data.copy(permissions = updated, error = null)
+        return true
     }
 
     fun tick(now: Long): Boolean {
@@ -146,16 +191,19 @@ internal class LearningSession {
         if (!known) return error("Diese Gruppenadresse ist hier nicht mehr verfügbar.")
         if (item.room.isBlank() || item.name.isBlank()) return error("Bitte Raum und Namen angeben.")
         val cleaned = item.copy(room = item.room.trim().take(80), name = item.name.trim().take(80))
-        data = data.copy(assignments = listOf(cleaned) + data.assignments.filterNot { it.address == item.address }, error = null)
+        data = data.copy(assignments = listOf(cleaned) + data.assignments.filterNot { it.address == item.address },
+            permissions = if (cleaned in data.assignments) data.permissions else data.permissions - item.address,
+            error = null)
     }
 
     fun remove(address: String) {
-        data = data.copy(assignments = data.assignments.filterNot { it.address == address }, error = null)
+        data = data.copy(assignments = data.assignments.filterNot { it.address == address },
+            permissions = data.permissions - address, error = null)
     }
 
     fun clearObservations() {
         clearCapture()
-        data = data.copy(groups = emptyList())
+        data = data.copy(groups = emptyList(), permissions = emptyMap())
     }
 
     private fun left(deadline: Long, now: Long) = ((deadline - now + 999L).coerceAtLeast(0L) / 1000).toInt()

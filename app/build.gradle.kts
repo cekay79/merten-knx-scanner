@@ -14,8 +14,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "de.cekay.mertenknx.learning.OfflineRunner"
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         buildConfigField("String", "GITHUB_REPO", "\"cekay79/merten-knx-scanner\"")
         buildConfigField("String", "OTA_RELEASE_TAG", "\"ota\"")
@@ -84,6 +84,8 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

@@ -1,0 +1,148 @@
+package de.cekay.mertenknx.control
+
+import de.cekay.mertenknx.knx.DiscoveredKnxDevice
+import de.cekay.mertenknx.knx.KnxProtocolParser
+import de.cekay.mertenknx.learning.Assignment
+import de.cekay.mertenknx.learning.FunctionType
+import de.cekay.mertenknx.learning.GroupStats
+import de.cekay.mertenknx.learning.LearningState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+val ControlKind.label: String get() = when (this) {
+    ControlKind.SWITCH -> "Licht ein/aus · DPT 1.001"
+    ControlKind.DIM_REL -> "Dimmschritt · DPT 3.007"
+    ControlKind.LEVEL -> "Helligkeit · DPT 5.001"
+    ControlKind.MOVE -> "Rollladen auf/ab · DPT 1.008"
+    ControlKind.STOP -> "Stopp/Schritt · DPT 1.007"
+    ControlKind.POSITION -> "Position · DPT 5.001"
+    ControlKind.SETPOINT -> "Absoluter Sollwert · DPT 9.001"
+}
+
+data class Permission(val gatewayKey: String, val kind: ControlKind)
+
+data class ControlItem(
+    val assignment: Assignment,
+    val options: List<ControlKind>,
+    val approved: ControlKind?,
+    val value: String?,
+    val seen: String?,
+    val hint: String?,
+    val current: Int?,
+    val gatewayKey: String
+)
+
+data class ControlState(
+    val gateway: DiscoveredKnxDevice? = null,
+    val active: Boolean = false,
+    val connected: Boolean = false,
+    val blocked: Boolean = false,
+    val loading: Boolean = false,
+    val status: String = "",
+    val busyAddress: String? = null,
+    val message: String? = null,
+    val items: List<ControlItem> = emptyList()
+)
+
+interface ControlActions {
+    fun select(device: DiscoveredKnxDevice)
+    fun connect()
+    fun disconnect()
+    fun approve(item: ControlItem, kind: ControlKind?)
+    fun send(item: ControlItem, value: Int)
+}
+
+internal fun DiscoveredKnxDevice.controlKey() =
+    listOf(id, serialNumberHex.lowercase(), macAddress.lowercase()).joinToString("|")
+
+/**
+ * A group write does not prove that the destination is a command address.
+ * Require both a compatible history and the user's explicit per-address approval.
+ */
+internal object ControlPolicy {
+    private fun temperature(stats: GroupStats): Double? {
+        val bytes = stats.payload
+        if (stats.inlineValue || bytes.size != 2 || stats.mixedEncoding) return null
+        return KnxProtocolParser.decodeKnxFloat16(bytes[0].toByte(), bytes[1].toByte())
+            .takeIf { it in -60.0..120.0 }
+    }
+
+    fun compatible(item: Assignment, stats: GroupStats?): ControlKind? {
+        if (stats == null || stats.address != item.address || stats.mixedEncoding || stats.writes == 0) return null
+        val binary = stats.inlineValue && stats.maxInline <= 1
+        val percent = !stats.inlineValue && stats.payload.size == 1
+        return when (item.type) {
+            FunctionType.LIGHT -> if (binary) ControlKind.SWITCH else null
+            FunctionType.SHUTTER -> if (binary) ControlKind.MOVE else null
+            FunctionType.STOP -> if (binary) ControlKind.STOP else null
+            FunctionType.POSITION -> if (percent) ControlKind.POSITION else null
+            FunctionType.DIMMING -> when {
+                percent -> ControlKind.LEVEL
+                stats.inlineValue && stats.maxInline in 2..15 -> ControlKind.DIM_REL
+                else -> null
+            }
+            FunctionType.SETPOINT -> temperature(stats)?.takeIf { it in 5.0..40.0 }?.let { ControlKind.SETPOINT }
+            FunctionType.TEMPERATURE, FunctionType.OTHER -> null
+        }
+    }
+
+    fun items(state: LearningState): List<ControlItem> {
+        val key = state.gateway?.controlKey() ?: return emptyList()
+        if (state.loading) return emptyList()
+        val byAddress = state.groups.associateBy { it.address }
+        val time = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMANY)
+        return state.assignments.map { item ->
+            val stats = byAddress[item.address]
+            val kind = compatible(item, stats)
+            val approved = state.permissions[item.address]?.takeIf {
+                it.gatewayKey == key && it.kind == kind
+            }?.kind
+            val hint = when {
+                item.type == FunctionType.TEMPERATURE -> "Messwert · nur Anzeige"
+                item.type == FunctionType.OTHER -> "Keine eindeutige Bedienfunktion"
+                stats == null -> "Erneut mit dem Wandtaster anlernen"
+                stats.mixedEncoding -> "Unterschiedliche Datenformate · Zuordnung prüfen"
+                stats.writes == 0 -> "Bisher nur Antworten empfangen"
+                kind == null -> "Wert passt nicht zur Funktion · Zuordnung prüfen"
+                else -> null
+            }
+            val temp = if (item.type in listOf(FunctionType.TEMPERATURE, FunctionType.SETPOINT))
+                stats?.let(::temperature) else null
+            val raw = stats?.payload?.singleOrNull()
+            val current = when {
+                temp != null -> (temp * 10).roundToInt()
+                kind == ControlKind.LEVEL || kind == ControlKind.POSITION ->
+                    raw?.let { (it * 100.0 / 255).roundToInt() }
+                else -> raw
+            }
+            val value = when {
+                temp != null -> String.format(Locale.GERMANY, "%.1f °C", temp)
+                kind == ControlKind.SWITCH -> if (raw == 1) "Ein" else "Aus"
+                kind == ControlKind.MOVE -> if (raw == 1) "Ab" else "Auf"
+                kind == ControlKind.STOP -> "Stopp/Schritt"
+                kind == ControlKind.LEVEL || kind == ControlKind.POSITION -> "$current %"
+                kind == ControlKind.DIM_REL && raw != null -> when {
+                    raw and 7 == 0 -> "Dimmstopp"
+                    raw and 8 != 0 -> "Heller"
+                    else -> "Dunkler"
+                }
+                else -> stats?.valueLabel
+            }
+            ControlItem(item, listOfNotNull(kind), approved, value,
+                stats?.let { time.format(Date(it.lastSeenMs)) }, hint, current, key)
+        }
+    }
+
+    fun current(state: LearningState, displayed: ControlItem): ControlItem? =
+        items(state).singleOrNull { it.gatewayKey == displayed.gatewayKey && it.assignment == displayed.assignment }
+
+    fun command(state: LearningState, displayed: ControlItem, value: Int): ControlCommand? {
+        if (state.active || state.loading) return null
+        val fresh = current(state, displayed) ?: return null
+        val kind = fresh.approved ?: return null
+        if (displayed.approved != kind) return null
+        return ControlCommand(fresh.assignment.address, kind, value).takeIf(ControlCodec::isValid)
+    }
+}

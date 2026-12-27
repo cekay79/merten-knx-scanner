@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
@@ -242,10 +243,16 @@ fun MertenKnxScreen(
                     label = { Text("Lernen") }
                 )
                 NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                    label = { Text("Bedienen") }
+                )
+                NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Cloud & OTA") },
-                    label = { Text("OTA & Cloud") }
+                    label = { Text("OTA & Cloud", maxLines = 2) }
                 )
             }
         }
@@ -291,6 +298,29 @@ fun MertenKnxScreen(
                     vm.startAutomaticScan()
                 }
             )
+
+            4 -> {
+                val controlState by vm.controls.state.collectAsStateWithLifecycle()
+                DisposableEffect(lifecycleOwner, vm.controls) {
+                    val lifecycle = lifecycleOwner.lifecycle
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) vm.controls.setVisible(true)
+                        if (event == Lifecycle.Event.ON_PAUSE) vm.controls.setVisible(false)
+                    }
+                    lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycle.removeObserver(observer)
+                        vm.controls.setVisible(false)
+                    }
+                }
+                ControlScreen(
+                    modifier = Modifier.padding(innerPadding),
+                    devices = uiState.devices,
+                    state = controlState,
+                    actions = vm.controls,
+                    onLearn = { selectedTab = 3 }
+                )
+            }
 
             3 -> LearningScreen(
                 modifier = Modifier.padding(innerPadding),
@@ -1106,7 +1136,7 @@ private fun BusMonitorTabContent(
                     text = if (uiState.isBusMonitorRunning) {
                         "Warte auf KNX-Telegramme vom Bus... Drücke jetzt z. B. einen Merten-Wandtaster oder warte auf ein Temperatur-Telegramm."
                     } else {
-                        "Starte den Read-Only Bus-Monitor, um Live-Gruppentelegramme (z. B. Merten Taster, Dimmer, Jalousien & Raumthermostate) in Echtzeit zu sehen. Es werden niemals Schreibbefehle gesendet."
+                        "Starte den Read-Only Bus-Monitor, um Live-Gruppentelegramme (z. B. Merten Taster, Dimmer, Jalousien & Raumthermostate) in Echtzeit zu sehen. Der Live-Bus sendet keine Schreibbefehle."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

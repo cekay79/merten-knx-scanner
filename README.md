@@ -1,6 +1,6 @@
 # Merten KNX Scanner
 
-Android-App für die lokale Suche und Diagnose von KNX/IP-Schnittstellen, insbesondere Merten und Schneider Electric InSideControl MEG6500-0113 und MTN6500-0113. Die Suche braucht weder ein ETS-Projekt noch die frühere App-Konfiguration.
+Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine lokale KNX/IP-Schnittstelle, insbesondere Merten und Schneider Electric InSideControl MEG6500-0113 und MTN6500-0113. Die Suche braucht weder ein ETS-Projekt noch die frühere App-Konfiguration.
 
 ## InSideControl nach einem Routerwechsel finden
 
@@ -10,9 +10,27 @@ Android-App für die lokale Suche und Diagnose von KNX/IP-Schnittstellen, insbes
 4. Eine bekannte private Geräteadresse kann unter **+ KNX-IP** zusätzlich geprüft werden. **Heimrouter** bezeichnet den Router des Heimnetzes. Die App richtet keine Routen ein und ändert keine Adressen.
 5. Mit **Tunnel-Test** lässt sich die direkte Erreichbarkeit gesondert prüfen. Bei fehlendem Rückweg die Netzkonfiguration prüfen lassen. Eine Antwort über die Gruppe allein beweist keine nutzbare Tunnelverbindung.
 
+## Bedienen ab 1.3
+
+1. Unter **Lernen** eine Gruppenadresse beobachten und mit Raum, Name und Funktion speichern. Befehlsadressen durch gezieltes Betätigen des Wandtasters prüfen. Eine Rückmeldung des Aktors kann ebenfalls wie ein Schreibtelegramm aussehen. Die App kann diese Rollen ohne Projektdatei nicht sicher unterscheiden.
+2. Die Lesesitzung beenden und **Bedienen** öffnen. Bereits gespeicherte Zuordnungen aus 1.2 bleiben erhalten und starten gesperrt. Die Raumfilter zeigen zusammengehörige Bedienfelder. Für Fahrt, Stopp und Position denselben Raum und Namen mit jeweils einer eigenen Adresse verwenden.
+3. **Freigeben** öffnet die Prüfung von Adresse, Gateway und Datenpunkttyp. Nur geprüfte Befehlsadressen freigeben. Unbekannte Typen, widersprüchliche Datenlängen, Messwerte und Adressen ohne beobachtetes Schreibtelegramm bleiben gesperrt. Die Freigabe lässt sich widerrufen. Änderungen der Zuordnung, Entfernen oder Löschen der zugehörigen Beobachtung heben sie auf.
+4. Über **Verbinden** den lokalen Tunnel öffnen. Erst die Bedienknöpfe lösen echte Gruppenbefehle aus. Bei Schiebereglern und Sollwerten erst den Wert wählen, dann **Senden** drücken. Das Öffnen eines Raums, Freigeben oder Verbinden sendet keine Gruppenwerte.
+
+| Funktion | Format und Bedienung |
+| --- | --- |
+| Licht | DPT 1.001, Ein oder Aus |
+| Dimmen | DPT 3.007, Schritte von 12,5 % und Stopp, oder DPT 5.001, absolute Helligkeit von 0 bis 100 % |
+| Rollladen | DPT 1.008, Auf und Ab. DPT 1.007, separate Stopp- bzw. Schrittadresse. DPT 5.001 für die absolute Position |
+| Temperatur | Istwerte nur zur Anzeige. Absolute Solltemperatur über DPT 9.001 von 16 bis 28 °C in Schritten von 0,5 °C. Keine relative Sollwertverschiebung |
+
+Die Bedienung braucht einen klassischen KNXnet/IP-Tunnel im selben privaten WLAN- oder LAN-Subnetz. Die App prüft die gespeicherten Hardwarekennungen anhand einer neuen Gerätebeschreibung. Das ersetzt keine Authentifizierung. Nur im eigenen vertrauenswürdigen Heimnetz verwenden. Für KNX IP Secure und reine Routing-Schnittstellen gibt es keine Schreibfunktion.
+
+Bei App-Wechsel, Displaysperre, Verlassen des Tabs oder nach 30 Minuten endet die Steuerverbindung. Der unabhängige Lesedienst kann weiterhin im Hintergrund laufen, wenn der Lesemodus gewählt ist. Die App sendet keine Befehle automatisch erneut. Eine positive Übertragungsbestätigung belegt keinen mechanischen Endzustand. Die angezeigten Werte stammen vom Bus, der Zeitstempel gibt die letzte Beobachtung an. Bei unklarer Übertragung zuerst die tatsächliche Wirkung prüfen. Bei Rollläden den Wandtaster zum Anhalten erreichbar halten. Ein Stoppbefehl kann im Stillstand einen kurzen Schritt auslösen.
+
 ## Lernen und Hintergrundbetrieb ab 1.2
 
-In **Lernen** eine Schnittstelle wählen. Die App verbindet sich nach einem bewussten Start per KNXnet/IP-Tunnel oder lauscht auf Routing-Telegramme des gewählten Gateways. Der Live-Bus teilt die Sitzung. Der Scanner sendet keine Gruppenwerte. Für den Tunnel sind Verbindungsverwaltung, Bestätigungen und Lebenszeichen erforderlich.
+In **Lernen** eine Schnittstelle wählen. Die App verbindet sich nach einem bewussten Start per KNXnet/IP-Tunnel oder lauscht auf Routing-Telegramme des gewählten Gateways. Der Live-Bus teilt die Sitzung. Lernen und Live-Bus senden keine Gruppenwerte. Für den Tunnel sind Verbindungsverwaltung, Bestätigungen und Lebenszeichen erforderlich.
 
 - **24 h mithören** sammelt pro Gateway die bis zu 512 zuletzt aktiven Gruppenadressen aus Schreib- und Antworttelegrammen. Die App zeigt letzte Werte, Quelle, Häufigkeit und Änderungen. Wiederholte Sitzungen ergänzen die Beobachtungen. Eine Adresse unter „Zuordnen“ mit Raum, Name und Funktion versehen.
 - **Geführt lernen** verbindet den Bus für 10 Minuten. Unter „Taster vorbereiten“ z. B. Wohnzimmer, Deckenlicht und Licht schalten eintragen. Mit „30 s starten“ die Messung beginnen und nur den gewählten Taster betätigen. Nach Ablauf oder „Jetzt auswerten“ die vorgeschlagenen Adressen prüfen. Gezielte Messungen funktionieren auch während des passiven Lernens. Änderungen und Schreibtelegramme erhöhen den Rang. Der Rang ist keine Wahrscheinlichkeit.
@@ -56,7 +74,7 @@ Die App verwendet Kotlin, Jetpack Compose, JDK 17 und Android SDK 35. Für einen
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Der Workflow **Android checks** erstellt ausschließlich für den Build auf dem Runner eine Firebase-Platzhalterdatei. Er führt JVM-Tests aus, kompiliert die Debug-App und prüft auf einem isolierten Android-15-Emulator den echten Dienst mit synthetischer Telegrammquelle bei App-Wechsel und ausgeschaltetem Display. Er veröffentlicht keine APK, verwendet keine privaten Signaturschlüssel und verändert den Branch `ota` nicht.
+Der Workflow **Android checks** erstellt ausschließlich für den Build auf dem Runner eine Firebase-Platzhalterdatei. Er führt JVM-Tests aus, kompiliert die Debug-App und prüft auf einem isolierten Android-15-Emulator den echten Dienst mit synthetischer Telegrammquelle bei App-Wechsel und ausgeschaltetem Display. Die Bedienoberfläche und der Steuerkanal werden mit simulierten Zuständen und einem lokalen Testpartner ohne Netzwerk geprüft. Er veröffentlicht keine APK, verwendet keine privaten Signaturschlüssel und verändert den Branch `ota` nicht.
 
 ### Prüfung mit echter Hardware
 

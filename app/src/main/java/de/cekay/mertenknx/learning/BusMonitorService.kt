@@ -134,8 +134,11 @@ class BusMonitorService : Service() {
                         if (event.isConnected) backoff = 2L
                         bus.session.connection(event.statusText, event.isConnected)
                     }
-                    is BusMonitorEvent.TelegramReceived ->
+                    is BusMonitorEvent.TelegramReceived -> {
+                        val before = bus.state.value.permissions
                         bus.session.accept(event.telegram, SystemClock.elapsedRealtime())
+                        if (before !== bus.state.value.permissions) bus.flush()
+                    }
                 }
             }
             if (bus.token != token) break
