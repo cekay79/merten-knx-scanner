@@ -18,6 +18,9 @@ import de.cekay.mertenknx.ota.InstallAttemptResult
 import de.cekay.mertenknx.ota.OtaReleaseInfo
 import de.cekay.mertenknx.ota.OtaUpdateManager
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import de.cekay.mertenknx.knx.DiscoveryDiagnostics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +44,8 @@ data class KnxScannerUiState(
     val scanProgress: Float = 0f,
     val packetsSent: Int = 0,
     val responsesReceived: Int = 0,
+    val diagnostics: DiscoveryDiagnostics = DiscoveryDiagnostics(),
+    val showingInventory: Boolean = false,
     val manualTargetIp: String = "",
     val devices: List<DiscoveredKnxDevice> = emptyList(),
     val testingTunnelDeviceId: String? = null,
@@ -74,6 +79,7 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update {
                 it.copy(
                     devices = cached,
+                    showingInventory = true,
                     selectedMonitorDevice = cached.firstOrNull()
                 )
             }
@@ -82,8 +88,13 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun refreshLanInfo() {
-        val lan = NetworkEnvironmentInspector.inspectActiveLan(getApplication())
-        _uiState.update { it.copy(lanSnapshot = lan.snapshot) }
+        if (_uiState.value.isScanning) return
+        try {
+            val lan = NetworkEnvironmentInspector.inspectActiveLan(getApplication())
+            _uiState.update { it.copy(lanSnapshot = lan.snapshot) }
+        } catch (e: Exception) {
+            RemoteDebugLogger.log(LogLevel.WARN, "Discovery", "Netzwerkauswahl fehlgeschlagen (${e.javaClass.simpleName})")
+        }
     }
 
     fun updateManualTargetIp(ip: String) {
@@ -91,68 +102,77 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun startAutomaticScan() {
-        if (scanJob?.isActive == true) return
-        refreshLanInfo()
-
+        if (scanJob?.isCompleted == false) return
         val manualIp = _uiState.value.manualTargetIp.trim().takeIf { it.isNotBlank() }
+        val previous = _uiState.value.devices
+        val previousTests = previous.associate { it.id to it.lastTunnelTest }
         scanJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isScanning = true,
-                    scanProgress = 0.05f,
-                    scanPhaseLabel = "Initialisiere Merten KNX Auto-Discovery...",
+                    scanProgress = 0f,
+                    scanPhaseLabel = "Starte KNX-Suche …",
                     packetsSent = 0,
-                    responsesReceived = 0
+                    responsesReceived = 0,
+                    diagnostics = DiscoveryDiagnostics(),
+                    showingInventory = previous.isNotEmpty()
                 )
             }
-
-            val previousTests = _uiState.value.devices.associate { it.id to it.lastTunnelTest }
-
-            val discovered = KnxDiscoveryEngine.runFullDiscovery(
-                context = getApplication(),
-                manualTargetIp = manualIp,
-                onProgress = { progress ->
-                    val mergedLive = progress.devices.map { d ->
-                        val prevTest = previousTests[d.id]
-                        if (prevTest != null) d.copy(lastTunnelTest = prevTest) else d
-                    }
+            try {
+                val discovered = KnxDiscoveryEngine.runFullDiscovery(
+                    context = getApplication(),
+                    manualTargetIp = manualIp
+                ) { progress ->
                     _uiState.update { st ->
+                        val live = progress.devices.map { device ->
+                            device.copy(lastTunnelTest = st.devices.find { it.id == device.id }?.lastTunnelTest
+                                ?: previousTests[device.id])
+                        }
                         st.copy(
+                            lanSnapshot = progress.lan,
                             scanPhaseLabel = progress.phaseLabel,
                             scanProgress = progress.progressFraction,
                             packetsSent = progress.packetsSent,
                             responsesReceived = progress.responsesReceived,
-                            devices = if (mergedLive.isNotEmpty()) mergedLive else st.devices
+                            diagnostics = progress.diagnostics,
+                            devices = live.ifEmpty { st.devices },
+                            showingInventory = live.isEmpty() && st.devices.isNotEmpty()
                         )
                     }
                 }
-            )
-
-            val finalDevices = if (discovered.isNotEmpty()) {
-                val withTests = discovered.map { d ->
-                    val prevTest = previousTests[d.id]
-                    if (prevTest != null) d.copy(lastTunnelTest = prevTest) else d
+                if (discovered.isNotEmpty()) {
+                    val live = _uiState.value.devices
+                    KnxInventoryRepository.saveLocalDevices(getApplication(), live)
+                    viewModelScope.launch { KnxInventoryRepository.syncDevicesToCloudIfSignedIn(live) }
+                } else if (_uiState.value.devices.isEmpty()) {
+                    val cloud = withTimeoutOrNull(1_500L) {
+                        KnxInventoryRepository.fetchCloudDevicesIfSignedIn()
+                    }.orEmpty()
+                    if (cloud.isNotEmpty()) {
+                        _uiState.update { it.copy(devices = cloud, showingInventory = true) }
+                    }
                 }
-                KnxInventoryRepository.saveLocalDevices(getApplication(), withTests)
-                launch { KnxInventoryRepository.syncDevicesToCloudIfSignedIn(withTests) }
-                withTests
-            } else {
-                // If local scan found nothing and user is signed in, check cloud inventory as fallback info
-                val cloudFallback = KnxInventoryRepository.fetchCloudDevicesIfSignedIn()
-                if (_uiState.value.devices.isNotEmpty()) _uiState.value.devices else cloudFallback
-            }
-
-            _uiState.update { st ->
-                st.copy(
-                    isScanning = false,
-                    scanProgress = 1f,
-                    devices = finalDevices,
-                    selectedMonitorDevice = st.selectedMonitorDevice
-                        ?.let { sel -> finalDevices.find { it.id == sel.id } }
-                        ?: finalDevices.firstOrNull()
-                )
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(scanPhaseLabel = "Suche abgebrochen.") }
+                throw e
+            } catch (e: Exception) {
+                val note = "Suche fehlgeschlagen (${e.javaClass.simpleName})."
+                RemoteDebugLogger.log(LogLevel.ERROR, "Discovery", note)
+                _uiState.update { it.copy(scanPhaseLabel = note) }
+            } finally {
+                _uiState.update { st ->
+                    st.copy(
+                        isScanning = false,
+                        selectedMonitorDevice = if (st.isBusMonitorRunning) st.selectedMonitorDevice
+                        else st.devices.find { it.id == st.selectedMonitorDevice?.id } ?: st.devices.firstOrNull()
+                    )
+                }
             }
         }
+    }
+
+    fun stopScan() {
+        scanJob?.cancel()
     }
 
     fun runTunnelHandshakeTest(device: DiscoveredKnxDevice) {
@@ -241,8 +261,9 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
                 val cloud = KnxInventoryRepository.fetchCloudDevicesIfSignedIn()
                 if (cloud.isNotEmpty()) {
                     _uiState.update {
-                        it.copy(
+                        if (it.devices.isNotEmpty()) it else it.copy(
                             devices = cloud,
+                            showingInventory = true,
                             selectedMonitorDevice = cloud.firstOrNull()
                         )
                     }

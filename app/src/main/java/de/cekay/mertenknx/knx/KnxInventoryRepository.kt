@@ -147,7 +147,13 @@ object KnxInventoryRepository {
             appendLine("Gerätename (ETS): ${device.friendlyName}")
             appendLine("Modell / Typ:     ${device.detectedModelHint}")
             appendLine("Hersteller:       ${device.vendorName} [${device.matchTier.badgeLabel}]")
-            appendLine("IP-Endpunkt:      ${device.ipAddress}:${device.port} (TCP 3671: ${if (device.tcpKnxSupported) "Ja" else "Nein"})")
+            appendLine("IP-Endpunkt:      ${device.ipAddress}:${device.port} (TCP: ${if (device.tcpKnxSupported) "erreichbar" else "nicht bestätigt"})")
+            if (lan.isConnectedToLan && !NetworkEnvironmentInspector.isInSubnet(
+                    lan.localIpv4, lan.cidrPrefix, device.ipAddress
+                )
+            ) {
+                appendLine("Hinweis: IP außerhalb des lokalen Subnetzes. Direkte Erreichbarkeit separat prüfen.")
+            }
             appendLine("Phys. Adresse:    ${device.individualAddress} (${device.topologyRole})")
             appendLine("Medium:           ${device.knxMedium}")
             appendLine("MAC-Adresse:      ${device.macAddress}")

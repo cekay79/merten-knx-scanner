@@ -5,9 +5,11 @@ import de.cekay.mertenknx.knx.KnxVendorClassifier
 import de.cekay.mertenknx.knx.MertenMatchTier
 import de.cekay.mertenknx.knx.NetworkEnvironmentInspector
 import de.cekay.mertenknx.ota.OtaUpdateManager
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -37,6 +39,18 @@ class KnxProtocolAndMertenTest {
     }
 
     @Test
+    fun `request DIBs includes both IP settings without altering the basic search`() {
+        val ip = byteArrayOf(10, 0, 0, 9)
+        val basic = KnxProtocolParser.buildSearchRequestExtended(ip, 3671)
+        val extended = KnxProtocolParser.buildSearchRequestExtended(ip, 3671, requestExtendedDibs = true)
+        assertEquals(14, basic.size)
+        assertEquals(24, extended.size)
+        assertEquals(24, extended[5].toInt())
+        assertArrayEquals(basic.copyOfRange(6, 14), extended.copyOfRange(6, 14))
+        assertArrayEquals(byteArrayOf(10, 4, 1, 2, 3, 4, 5, 6, 7, 8), extended.copyOfRange(14, 24))
+    }
+
+    @Test
     fun `parseDiscoveryFrame decodes Merten KNX IP Router REG-K SEARCH_RESPONSE`() {
         val packet = buildSyntheticSearchResponse(
             serviceType = KnxProtocolParser.SERVICE_SEARCH_RESPONSE,
@@ -58,6 +72,7 @@ class KnxProtocolAndMertenTest {
         assertEquals("192.168.178.20", parsed.controlEndpointIp)
         assertEquals(3671, parsed.controlEndpointPort)
         assertEquals("1.1.0", parsed.individualAddress)
+        assertEquals("TP1 (KNX Busleitung)", parsed.knxMedium)
         assertTrue(parsed.programmingModeActive)
         assertEquals("000C:12345678", parsed.serialNumberHex)
         assertEquals("00:0E:8C:AA:BB:CC", parsed.macAddress)
@@ -105,11 +120,16 @@ class KnxProtocolAndMertenTest {
         assertFalse(parsed.programmingModeActive)
         assertEquals(true, parsed.busVoltageOk)
         assertEquals(254, parsed.maxApduLength)
+        assertEquals("0x091A", parsed.maskVersionHex)
         assertEquals(2, parsed.tunnelSlots.size)
         assertEquals("1.1.241", parsed.tunnelSlots[0].individualAddress)
         assertTrue(parsed.tunnelSlots[0].isFree)
+        assertTrue(parsed.tunnelSlots[0].isUsable)
+        assertTrue(parsed.tunnelSlots[0].isAuthorized)
         assertEquals("1.1.242", parsed.tunnelSlots[1].individualAddress)
         assertFalse(parsed.tunnelSlots[1].isFree)
+        assertFalse(parsed.tunnelSlots[1].isUsable)
+        assertTrue(parsed.tunnelSlots[1].isAuthorized)
 
         // Even with custom ETS name "Linien-Interface Keller", hardware fingerprint identifies Schneider/Merten!
         val classification = KnxVendorClassifier.classify(
@@ -123,6 +143,78 @@ class KnxProtocolAndMertenTest {
             httpServerTitle = null
         )
         assertEquals(MertenMatchTier.MERTEN_DIRECT, classification.matchTier)
+    }
+
+    @Test
+    fun `classic InSideControl response preserves old control endpoint without inventing diagnostics`() {
+        val packet = insideControlResponse()
+        val frame = requireNotNull(KnxProtocolParser.parseDiscoveryFrame(packet.copyOf(1500), packet.size))
+        assertEquals("KNX InSideControl IP-Gateway", frame.friendlyName)
+        assertEquals("192.168.1.20", frame.controlEndpointIp)
+        assertEquals(3671, frame.controlEndpointPort)
+        assertEquals("15.15.250", frame.individualAddress)
+        assertEquals(listOf(2, 3, 4), frame.serviceFamilies.map { it.familyId })
+        assertNull(frame.busVoltageOk)
+        assertTrue(frame.tunnelSlots.isEmpty())
+    }
+
+    @Test
+    fun `extended search recognizes the standard media and leaves reserved codes unknown`() {
+        val packet = insideControlResponse()
+        packet[3] = 0x0C
+        for ((code, label) in mapOf(1 to "KNX Medium 0x1", 2 to "TP1", 4 to "PL110", 16 to "RF", 32 to "KNX IP")) {
+            packet[16] = code.toByte()
+            val frame = requireNotNull(KnxProtocolParser.parseDiscoveryFrame(packet))
+            assertTrue(frame.knxMedium.startsWith(label))
+        }
+    }
+
+    @Test
+    fun `extended search accepts optional DIBs before device info and excludes primary KNX address`() {
+        val source = insideControlResponse()
+        val addresses = byteArrayOf(6, 5, 0xFF.toByte(), 0xFA.toByte(), 0x11, 0x21)
+        val extended = byteArrayOf(8, 8, 1, 0, 0, 55, 9, 26)
+        val packet = source.copyOf(14) + addresses + extended + source.copyOfRange(14, source.size)
+        packet[3] = 0x0C
+        packet[5] = packet.size.toByte()
+        val frame = requireNotNull(KnxProtocolParser.parseDiscoveryFrame(packet))
+        assertEquals(listOf("1.1.33"), frame.additionalTunnelAddresses)
+        assertEquals(false, frame.busVoltageOk)
+        packet[14 + addresses.size + extended.size + 2] = 0x10 // RF
+        assertNull(requireNotNull(KnxProtocolParser.parseDiscoveryFrame(packet)).busVoltageOk)
+    }
+
+    @Test
+    fun `IP configuration distinguishes manual BootP DHCP and AutoIP with current state taking precedence`() {
+        val configured = byteArrayOf(16, 3) + ByteArray(13) + 1.toByte()
+        val current = byteArrayOf(20, 4) + ByteArray(12) + byteArrayOf(10, 0, 0, 1, 4, 0)
+        fun summary(dibs: ByteArray): String {
+            val packet = insideControlResponse() + dibs
+            packet[3] = 0x0C
+            packet[5] = packet.size.toByte()
+            return requireNotNull(KnxProtocolParser.parseDiscoveryFrame(packet)?.ipConfigSummary)
+        }
+        assertTrue(summary(configured).startsWith("Statisch"))
+        assertTrue(summary(current + configured).startsWith("DHCP (10.0.0.1)"))
+        current[18] = 2
+        assertTrue(summary(configured + current).startsWith("BootP (10.0.0.1)"))
+        current[18] = 8
+        assertTrue(summary(current).startsWith("AutoIP"))
+        current[18] = 0
+        assertTrue(summary(current).startsWith("Unbekannt"))
+    }
+
+    @Test
+    fun `truncated datagrams and broken HPAI or DIB boundaries never become devices`() {
+        val packet = insideControlResponse()
+        for (length in 0 until packet.size) {
+            assertNull(KnxProtocolParser.parseDiscoveryFrame(packet, length))
+        }
+        assertNull(KnxProtocolParser.parseDiscoveryFrame(packet.copyOf().apply { this[5] = 0 }))
+        assertNull(KnxProtocolParser.parseDiscoveryFrame(packet.copyOf().apply { this[6] = 7 }))
+        assertNull(KnxProtocolParser.parseDiscoveryFrame(packet.copyOf().apply { this[7] = 2 }))
+        assertNull(KnxProtocolParser.parseDiscoveryFrame(packet.copyOf().apply { this[68] = 0 }))
+        assertNull(KnxProtocolParser.parseDiscoveryFrame(packet.copyOf().apply { this[68] = 9 }))
     }
 
     @Test
@@ -213,8 +305,7 @@ class KnxProtocolAndMertenTest {
         val devInfo = ByteArray(54)
         devInfo[0] = 54
         devInfo[1] = 0x01
-        devInfo[2] = 0x02 // TP1 = 0x02? Wait: in KNX DIB 0x02=TP1? Let's test 0x01/0x02
-        devInfo[2] = 0x01
+        devInfo[2] = 0x02 // TP1
         devInfo[3] = if (programmingMode) 0x01 else 0x00
         devInfo[4] = ((individualAddressWord ushr 8) and 0xFF).toByte()
         devInfo[5] = (individualAddressWord and 0xFF).toByte()
@@ -241,14 +332,14 @@ class KnxProtocolAndMertenTest {
         body.write(svcDib)
 
         if (includeExtendedDibs) {
-            // DIB 0x07 EXT_DEVICE_INFO (8 bytes): mediumStatus=0x00 (OK), maxApdu=254 (0x00FE), mask=0x091A
-            body.write(byteArrayOf(0x08, 0x07, 0x00, 0x00, 0x00, 0xFE.toByte(), 0x09, 0x1A))
-            // DIB 0x08 TUNNELLING_INFO (12 bytes): maxApdu=254, Slot 1.1.241 (0x11F1) free=1, Slot 1.1.242 (0x11F2) free=0
+            // DIB 0x08 EXT_DEVICE_INFO: local APDU=254, mask=0x091A
+            body.write(byteArrayOf(0x08, 0x08, 0x00, 0x00, 0x00, 0xFE.toByte(), 0x09, 0x1A))
+            // DIB 0x07 TUNNELLING_INFO: bus APDU=55, reserved status bits all set.
             body.write(
                 byteArrayOf(
-                    12, 0x08, 0x00, 0xFE.toByte(),
-                    0x11, 0xF1.toByte(), 0x00, 0x07, // free + authorized + usable
-                    0x11, 0xF2.toByte(), 0x00, 0x06  // occupied (bit 0 = 0)
+                    12, 0x07, 0x00, 0x37,
+                    0x11, 0xF1.toByte(), 0xFF.toByte(), 0xFF.toByte(), // free, authorized, usable
+                    0x11, 0xF2.toByte(), 0xFF.toByte(), 0xFA.toByte()  // occupied, authorized, unusable
                 )
             )
         }
@@ -269,3 +360,12 @@ class KnxProtocolAndMertenTest {
         return out.toByteArray()
     }
 }
+
+// Independent wire fixture (synthetic). Core v1, no routing or optional DIBs.
+// The control endpoint is on a different subnet than the example phone.
+internal fun insideControlResponse(): ByteArray = """
+    06 10 02 02 00 4C 08 01 C0 A8 01 14 0E 57
+    36 01 02 00 FF FA 00 00 00 0C 00 01 02 03 00 00 00 00 02 11 22 33 44 55
+    4B 4E 58 20 49 6E 53 69 64 65 43 6F 6E 74 72 6F 6C 20 49 50 2D 47 61 74 65 77 61 79 00 00
+    08 02 02 01 03 01 04 01
+""".trim().split(Regex("""\s+""")).map { it.toInt(16).toByte() }.toByteArray()

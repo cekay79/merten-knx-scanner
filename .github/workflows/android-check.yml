@@ -1,0 +1,52 @@
+name: Android checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare offline Firebase placeholders for the CI build only
+        run: |
+          cat > app/google-services.json <<'JSON'
+          {
+            "project_info": { "project_number": "100000000000", "project_id": "demo-knx-ci" },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:100000000000:android:0000000000000000",
+                "android_client_info": { "package_name": "de.cekay.mertenknx" }
+              },
+              "api_key": [{ "current_key": "test-only" }]
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+      - name: Run unit tests and assemble debug app
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Summarize test results
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import pathlib, xml.etree.ElementTree as ET
+          for report in sorted(pathlib.Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")):
+              suite = ET.parse(report).getroot()
+              print(f"- {suite.get('name')} · {suite.get('tests')} tests, {suite.get('failures')} failures, {suite.get('errors')} errors")
+          PY

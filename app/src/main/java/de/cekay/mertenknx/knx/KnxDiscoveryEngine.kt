@@ -7,7 +7,11 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import de.cekay.mertenknx.logging.LogLevel
 import de.cekay.mertenknx.logging.RemoteDebugLogger
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,7 +32,6 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
-import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -38,7 +41,9 @@ data class ScanProgressUpdate(
     val progressFraction: Float,
     val devices: List<DiscoveredKnxDevice>,
     val packetsSent: Int,
-    val responsesReceived: Int
+    val responsesReceived: Int,
+    val diagnostics: DiscoveryDiagnostics,
+    val lan: LocalLanSnapshot
 )
 
 object KnxDiscoveryEngine {
@@ -47,7 +52,7 @@ object KnxDiscoveryEngine {
     private const val SSDP_PORT = 1900
 
     private data class CandidateAccumulator(
-        var ipAddress: String,
+        val ipAddress: String,
         var port: Int = KnxProtocolParser.KNX_PORT,
         var friendlyName: String = "",
         var individualAddress: String = "0.0.0",
@@ -61,15 +66,15 @@ object KnxDiscoveryEngine {
         var busVoltageOk: Boolean? = null,
         var maxApduLength: Int? = null,
         var maskVersionHex: String? = null,
-        val serviceFamilies: MutableMap<Int, KnxServiceFamilyInfo> = ConcurrentHashMap(),
-        val additionalTunnelAddresses: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet()),
-        val tunnelSlots: MutableMap<String, KnxTunnelSlot> = ConcurrentHashMap(),
+        val serviceFamilies: MutableMap<Int, KnxServiceFamilyInfo> = linkedMapOf(),
+        val additionalTunnelAddresses: MutableSet<String> = linkedSetOf(),
+        val tunnelSlots: MutableMap<String, KnxTunnelSlot> = linkedMapOf(),
         var ipConfigSummary: String? = null,
         var httpWebUiUrl: String? = null,
         var httpServerTitle: String? = null,
         var tcpKnxSupported: Boolean = false,
-        val discoveryVectors: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet()),
-        var bestResponseTimeMs: Long = 9999L
+        val discoveryVectors: MutableSet<String> = linkedSetOf(),
+        var bestResponseTimeMs: Long = Long.MAX_VALUE
     )
 
     suspend fun runFullDiscovery(
@@ -77,408 +82,360 @@ object KnxDiscoveryEngine {
         manualTargetIp: String? = null,
         onProgress: (ScanProgressUpdate) -> Unit
     ): List<DiscoveredKnxDevice> = withContext(Dispatchers.IO) {
-        val scanStartedAt = System.currentTimeMillis()
-        val lanBinding = NetworkEnvironmentInspector.inspectActiveLan(context)
-        val snap = lanBinding.snapshot
+        val binding = NetworkEnvironmentInspector.inspectActiveLan(context)
+        val snap = binding.snapshot
+        val target = manualTargetIp?.trim()?.takeIf { it.isNotEmpty() }
+        val session = KnxDiscoverySession(snap, target)
+        val candidatesByIp = linkedMapOf<String, CandidateAccumulator>()
+        val mdns = ConcurrentHashMap<String, String>()
+        val ssdp = ConcurrentHashMap<String, String>()
+        val hints = mutableListOf<String>()
 
-        val cleanManualIp = manualTargetIp?.trim()?.takeIf {
-            NetworkEnvironmentInspector.ipv4ToBytes(it) != null
+        fun uniqueDevices() = candidatesByIp.values.map { buildDiscoveredDevice(it) }
+            .distinctBy { it.id }
+
+        fun snapshot(phase: String, progress: Float): List<DiscoveredKnxDevice> {
+            val devices = uniqueDevices()
+                .sortedWith(compareBy<DiscoveredKnxDevice> { it.matchTier.sortPriority }.thenBy { it.ipAddress })
+            onProgress(ScanProgressUpdate(phase, progress, devices, session.sent, session.accepted,
+                session.snapshot(hints.toList()), snap))
+            return devices
         }
 
-        if (!snap.isConnectedToLan && cleanManualIp == null) {
-            RemoteDebugLogger.log(
-                LogLevel.WARN,
-                "Discovery",
-                "Scan abgebrochen: Kein aktives WLAN/Ethernet erkannt."
-            )
-            onProgress(
-                ScanProgressUpdate(
-                    phaseLabel = "Kein aktives WLAN oder Ethernet gefunden. Bitte mit dem Heimnetz verbinden.",
-                    progressFraction = 1f,
-                    devices = emptyList(),
-                    packetsSent = 0,
-                    responsesReceived = 0
-                )
-            )
-            return@withContext emptyList()
+        if (!snap.isConnectedToLan || binding.localAddress == null) {
+            val note = "Kein WLAN oder Ethernet mit IPv4. Bitte mit dem Heimnetz verbinden."
+            RemoteDebugLogger.log(LogLevel.WARN, "Discovery", note)
+            return@withContext snapshot(note, 1f)
         }
-
-        RemoteDebugLogger.log(
-            LogLevel.INFO,
-            "Discovery",
-            "Starte 5-Stufen Merten KNX Auto-Discovery auf ${snap.interfaceName} (${snap.localIpv4}, Subnetz ${snap.subnetCidrLabel})"
-        )
-
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val multicastLock = wifiManager?.createMulticastLock("merten-knx-discovery-lock")?.apply {
-            setReferenceCounted(false)
-            runCatching { acquire() }
+        if (target != null && !session.canContact(target)) {
+            return@withContext snapshot("Bitte eine gültige private IPv4-Adresse des KNX-Gateways eingeben.", 1f)
         }
+        RemoteDebugLogger.log(LogLevel.INFO, "Discovery",
+            "KNX-Suche auf ${snap.interfaceName} (${snap.localIpv4}, ${snap.subnetCidrLabel})")
+        snapshot("Bereite KNX-Suche vor …", 0.02f)
 
-        val candidatesByIp = ConcurrentHashMap<String, CandidateAccumulator>()
-        val mdnsHintsByIp = ConcurrentHashMap<String, String>()
-        var packetsSent = 0
-        var responsesReceived = 0
-
-        fun emitSnapshot(phase: String, progress: Float) {
-            val built = candidatesByIp.values.map { buildDiscoveredDevice(it) }
-                .sortedWith(
-                    compareBy<DiscoveredKnxDevice> { it.matchTier.sortPriority }
-                        .thenBy { it.ipAddress }
-                )
-            onProgress(
-                ScanProgressUpdate(
-                    phaseLabel = phase,
-                    progressFraction = progress.coerceIn(0f, 1f),
-                    devices = built,
-                    packetsSent = packetsSent,
-                    responsesReceived = responsesReceived
-                )
-            )
-        }
-
-        fun mergeKnxFrame(
-            senderIp: String,
-            senderPort: Int,
-            frame: ParsedKnxDiscoveryFrame,
-            vectorLabel: String,
-            elapsedMs: Long
-        ) {
-            val resolvedIp = frame.controlEndpointIp?.takeIf { it != "0.0.0.0" } ?: senderIp
-            val resolvedPort = frame.controlEndpointPort?.takeIf { it > 0 } ?: senderPort
+        fun mergeKnxFrame(reply: GatewayReply) {
+            val (frame, resolvedIp, resolvedPort, vectorLabel, elapsedMs) = reply
             val acc = candidatesByIp.getOrPut(resolvedIp) {
                 CandidateAccumulator(ipAddress = resolvedIp, port = resolvedPort)
             }
-            synchronized(acc) {
-                acc.ipAddress = resolvedIp
-                acc.port = resolvedPort
-                if (frame.friendlyName.isNotBlank()) acc.friendlyName = frame.friendlyName
-                if (frame.individualAddress != "0.0.0" || acc.individualAddress == "0.0.0") {
-                    acc.individualAddress = frame.individualAddress
-                }
-                acc.knxMedium = frame.knxMedium
-                if (frame.serialNumberHex.isNotBlank() && frame.serialNumberHex != "0000:00000000") {
-                    acc.serialNumberHex = frame.serialNumberHex
-                }
-                if (frame.explicitManufacturerCode != null) {
-                    acc.explicitMfrCode = frame.explicitManufacturerCode
-                }
-                if (frame.macAddress.isNotBlank() && frame.macAddress != "00:00:00:00:00:00") {
-                    acc.macAddress = frame.macAddress
-                }
-                if (frame.multicastAddress.isNotBlank()) {
-                    acc.multicastAddress = frame.multicastAddress
-                }
-                if (frame.projectInstallationId != 0) {
-                    acc.projectInstallationId = frame.projectInstallationId
-                }
-                acc.programmingModeActive = acc.programmingModeActive || frame.programmingModeActive
-                if (frame.busVoltageOk != null) acc.busVoltageOk = frame.busVoltageOk
-                if (frame.maxApduLength != null) acc.maxApduLength = frame.maxApduLength
-                if (frame.maskVersionHex != null) acc.maskVersionHex = frame.maskVersionHex
-                if (frame.ipConfigSummary != null) acc.ipConfigSummary = frame.ipConfigSummary
-
-                for (fam in frame.serviceFamilies) {
-                    val prev = acc.serviceFamilies[fam.familyId]
-                    if (prev == null) {
-                        acc.serviceFamilies[fam.familyId] = fam
-                    } else {
-                        acc.serviceFamilies[fam.familyId] = fam.copy(
-                            version = maxOf(prev.version, fam.version),
-                            requiresSecurity = prev.requiresSecurity || fam.requiresSecurity
-                        )
-                    }
-                }
-                acc.additionalTunnelAddresses.addAll(frame.additionalTunnelAddresses)
-                for (slot in frame.tunnelSlots) {
-                    acc.tunnelSlots[slot.individualAddress] = slot
-                }
-                acc.discoveryVectors.add(vectorLabel)
-                if (elapsedMs in 0 until acc.bestResponseTimeMs) {
-                    acc.bestResponseTimeMs = elapsedMs
-                }
+            if (frame.controlEndpointPort != null) acc.port = resolvedPort
+            if (acc.friendlyName.isBlank() || !frame.friendlyName.startsWith("KNXnet/IP Gerät (")) {
+                acc.friendlyName = frame.friendlyName
             }
-            responsesReceived++
-        }
+            if (frame.individualAddress != "0.0.0" || acc.individualAddress == "0.0.0") {
+                acc.individualAddress = frame.individualAddress
+            }
+            acc.knxMedium = frame.knxMedium
+            if (frame.serialNumberHex.isNotBlank() && frame.serialNumberHex != "0000:00000000") {
+                acc.serialNumberHex = frame.serialNumberHex
+            }
+            if (frame.explicitManufacturerCode != null) {
+                acc.explicitMfrCode = frame.explicitManufacturerCode
+            }
+            if (frame.macAddress.isNotBlank() && frame.macAddress != "00:00:00:00:00:00") {
+                acc.macAddress = frame.macAddress
+            }
+            if (frame.multicastAddress.isNotBlank()) {
+                acc.multicastAddress = frame.multicastAddress
+            }
+            if (frame.projectInstallationId != 0) {
+                acc.projectInstallationId = frame.projectInstallationId
+            }
+            acc.programmingModeActive = acc.programmingModeActive || frame.programmingModeActive
+            if (frame.busVoltageOk != null) acc.busVoltageOk = frame.busVoltageOk
+            if (frame.maxApduLength != null) acc.maxApduLength = frame.maxApduLength
+            if (frame.maskVersionHex != null) acc.maskVersionHex = frame.maskVersionHex
+            if (frame.ipConfigSummary != null) acc.ipConfigSummary = frame.ipConfigSummary
 
-        val unicastSocket = DatagramSocket(null).apply {
-            reuseAddress = true
-            soTimeout = 200
-            broadcast = true
-            val bindAddr = lanBinding.localAddress ?: InetAddress.getByName("0.0.0.0")
-            bind(InetSocketAddress(bindAddr, 0))
-            lanBinding.network?.let { net -> runCatching { net.bindSocket(this) } }
-        }
-
-        // Optional multicast listener on UDP 3671 to capture NAT-mode gateways replying to 224.0.23.12:3671
-        val multicastSocket: MulticastSocket? = runCatching {
-            MulticastSocket(null).apply {
-                reuseAddress = true
-                soTimeout = 200
-                bind(InetSocketAddress(KnxProtocolParser.KNX_PORT))
-                lanBinding.network?.let { net -> runCatching { net.bindSocket(this) } }
-                val group = InetAddress.getByName(KnxProtocolParser.KNX_MULTICAST_IP)
-                if (lanBinding.networkInterface != null) {
-                    joinGroup(InetSocketAddress(group, KnxProtocolParser.KNX_PORT), lanBinding.networkInterface)
+            for (fam in frame.serviceFamilies) {
+                val prev = acc.serviceFamilies[fam.familyId]
+                if (prev == null) {
+                    acc.serviceFamilies[fam.familyId] = fam
                 } else {
-                    @Suppress("DEPRECATION")
-                    joinGroup(group)
+                    acc.serviceFamilies[fam.familyId] = fam.copy(
+                        version = maxOf(prev.version, fam.version),
+                        requiresSecurity = prev.requiresSecurity || fam.requiresSecurity
+                    )
                 }
             }
-        }.getOrNull()
+            acc.additionalTunnelAddresses.addAll(frame.additionalTunnelAddresses)
+            for (slot in frame.tunnelSlots) {
+                acc.tunnelSlots[slot.individualAddress] = slot
+            }
+            acc.discoveryVectors.add(vectorLabel)
+            if (elapsedMs < acc.bestResponseTimeMs) {
+                acc.bestResponseTimeMs = elapsedMs
+            }
+        }
 
-        val nsdCleanups = startNsdListeners(context, mdnsHintsByIp)
-
+        var lock: WifiManager.MulticastLock? = null
+        var cleanups = emptyList<() -> Unit>()
         try {
-            coroutineScope {
-                var keepReceiving = true
+            if (snap.transportLabel == "WLAN") {
+                try {
+                    val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                    lock = wifi?.createMulticastLock("merten-knx-discovery-lock")
+                    if (lock != null) lock.acquire() else session.issues.add("Kein WLAN-Multicast-Lock")
+                } catch (e: Exception) {
+                    session.issues.add("WLAN-Multicast-Lock", e)
+                }
+            }
 
-                // Receiver 1: Unicast UDP socket listener
-                val unicastReceiverJob = launch {
-                    val buf = ByteArray(1500)
-                    while (isActive && keepReceiving) {
-                        try {
-                            val pkt = DatagramPacket(buf, buf.size)
-                            unicastSocket.receive(pkt)
-                            val senderIp = (pkt.address as? Inet4Address)?.hostAddress
-                                ?: pkt.address?.hostAddress ?: continue
-                            val parsed = KnxProtocolParser.parseDiscoveryFrame(pkt.data, pkt.length)
-                            if (parsed != null) {
-                                val vector = when (parsed.serviceType) {
-                                    KnxProtocolParser.SERVICE_SEARCH_RESPONSE -> "KNX Multicast v1"
-                                    KnxProtocolParser.SERVICE_SEARCH_RESPONSE_EXTENDED -> "KNX Extended v2"
-                                    KnxProtocolParser.SERVICE_DESCRIPTION_RESPONSE -> "KNX Unicast Direkt"
-                                    else -> "KNXnet/IP"
-                                }
-                                val rtt = (System.currentTimeMillis() - scanStartedAt).coerceAtLeast(1L)
-                                mergeKnxFrame(senderIp, pkt.port, parsed, vector, rtt)
-                                emitSnapshot("Antwort von $senderIp (${parsed.friendlyName})...", 0.45f)
+            cleanups = startNsdListeners(context, mdns, session.issues)
+            val group = InetAddress.getByName(KnxProtocolParser.KNX_MULTICAST_IP)
+            MulticastSocket(null).use { socket ->
+                bindLanSocket(socket, binding, session.issues)
+                socket.broadcast = true
+                val local = binding.localAddress.address
+                val port = socket.localPort
+                val description = KnxProtocolParser.buildDescriptionRequest(local, port)
+                val extended = KnxProtocolParser.buildSearchRequestExtended(local, port, true)
+                val search = KnxProtocolParser.buildSearchRequest(local, port)
+                val bare = KnxProtocolParser.buildSearchRequestExtended(local, port, false)
+                val auto = KnxProtocolParser.buildSearchRequest(ByteArray(4), 0)
+
+                fun send(payload: ByteArray, ip: String, destPort: Int = KnxProtocolParser.KNX_PORT,
+                         groupRequest: Boolean = false) {
+                    try {
+                        socket.send(DatagramPacket(payload, payload.size, InetAddress.getByName(ip), destPort))
+                        session.sent(groupRequest)
+                    } catch (e: Exception) {
+                        val stage = when (ip) {
+                            KnxProtocolParser.KNX_MULTICAST_IP -> "Multicast senden"
+                            snap.broadcastIpv4 -> "Broadcast senden"
+                            else -> "Direktanfrage senden"
+                        }
+                        session.sendFailed(stage, e)
+                    }
+                }
+
+                openGroupSocket(binding, group, session.issues).use { listener ->
+                    val groupSearch = KnxDiscoverySession.multicastReplyRequest(listener != null)
+                    val incoming = Channel<ReceivedPacket>(capacity = 64)
+                    coroutineScope {
+                        val receivers = listOfNotNull(
+                            launch { receivePackets(socket, false, incoming, session.issues) },
+                            listener?.let { joined ->
+                                launch { receivePackets(joined, true, incoming, session.issues) }
                             }
-                        } catch (_: SocketTimeoutException) {
-                            // Normal polling window
-                        } catch (_: Throwable) {
-                            if (!keepReceiving) break
-                        }
-                    }
-                }
-
-                // Receiver 2: Multicast 224.0.23.12:3671 listener (catches NAT-mode responses)
-                val multicastReceiverJob = launch {
-                    val mSock = multicastSocket ?: return@launch
-                    val buf = ByteArray(1500)
-                    while (isActive && keepReceiving) {
-                        try {
-                            val pkt = DatagramPacket(buf, buf.size)
-                            mSock.receive(pkt)
-                            val senderIp = (pkt.address as? Inet4Address)?.hostAddress
-                                ?: pkt.address?.hostAddress ?: continue
-                            if (senderIp == snap.localIpv4) continue
-                            val parsed = KnxProtocolParser.parseDiscoveryFrame(pkt.data, pkt.length)
-                            if (parsed != null) {
-                                val rtt = (System.currentTimeMillis() - scanStartedAt).coerceAtLeast(1L)
-                                mergeKnxFrame(senderIp, pkt.port, parsed, "KNX Multicast NAT", rtt)
-                            }
-                        } catch (_: SocketTimeoutException) {
-                        } catch (_: Throwable) {
-                            if (!keepReceiving) break
-                        }
-                    }
-                }
-
-                val localIpBytes = NetworkEnvironmentInspector.ipv4ToBytes(snap.localIpv4)
-                    ?: byteArrayOf(0, 0, 0, 0)
-                val zeroIpBytes = byteArrayOf(0, 0, 0, 0)
-                val localPort = unicastSocket.localPort
-
-                val searchV1 = KnxProtocolParser.buildSearchRequest(localIpBytes, localPort)
-                val searchV1Nat = KnxProtocolParser.buildSearchRequest(zeroIpBytes, 0)
-                val searchV2Bare = KnxProtocolParser.buildSearchRequestExtended(localIpBytes, localPort, false)
-                val searchV2Dibs = KnxProtocolParser.buildSearchRequestExtended(localIpBytes, localPort, true)
-                val descReq = KnxProtocolParser.buildDescriptionRequest(localIpBytes, localPort)
-                val descReqNat = KnxProtocolParser.buildDescriptionRequest(zeroIpBytes, 0)
-
-                fun sendUdpSafe(payload: ByteArray, targetIp: String, port: Int = KnxProtocolParser.KNX_PORT) {
-                    runCatching {
-                        val addr = InetAddress.getByName(targetIp)
-                        unicastSocket.send(DatagramPacket(payload, payload.size, addr, port))
-                        packetsSent++
-                    }
-                }
-
-                // STAGE 1: KNXnet/IP Multicast (224.0.23.12:3671) & Directed Broadcast
-                emitSnapshot("Stufe 1/4: KNXnet/IP Multicast (224.0.23.12:3671) & Core v2 Extended Search...", 0.15f)
-                val multicastTargets = buildList {
-                    add(KnxProtocolParser.KNX_MULTICAST_IP)
-                    if (snap.isConnectedToLan && snap.broadcastIpv4 != "255.255.255.255") {
-                        add(snap.broadcastIpv4)
-                    }
-                    if (cleanManualIp != null) {
-                        add(cleanManualIp)
-                    }
-                }
-
-                repeat(2) {
-                    for (target in multicastTargets) {
-                        sendUdpSafe(searchV1, target)
-                        sendUdpSafe(searchV2Bare, target)
-                        sendUdpSafe(searchV2Dibs, target)
-                        if (multicastSocket != null) {
-                            sendUdpSafe(searchV1Nat, target)
-                        }
-                    }
-                    if (cleanManualIp != null) {
-                        sendUdpSafe(descReq, cleanManualIp)
-                        sendUdpSafe(descReqNat, cleanManualIp)
-                    }
-                    delay(140)
-                }
-
-                // STAGE 2: SSDP / UPnP Probe in parallel with Unicast KNX Subnet Sweep
-                val ssdpJob = async {
-                    discoverSsdpControllers(lanBinding.network)
-                }
-
-                // STAGE 3: Fast Unicast Subnet Sweep (UDP 3671 DESCRIPTION_REQUEST) — immune to Wi-Fi multicast drops!
-                val hostIps = buildList {
-                    if (cleanManualIp != null) add(cleanManualIp)
-                    if (snap.isConnectedToLan) {
-                        addAll(NetworkEnvironmentInspector.computeSubnetHostIps(snap.localIpv4, snap.cidrPrefix))
-                    }
-                }.distinct()
-
-                if (hostIps.isNotEmpty()) {
-                    val chunks = hostIps.chunked(28)
-                    chunks.forEachIndexed { idx, batch ->
-                        val frac = 0.25f + (0.45f * (idx + 1) / chunks.size.toFloat())
-                        emitSnapshot(
-                            "Stufe 2/4: Unicast-Direktscan im Subnetz (${minOf((idx + 1) * 28, hostIps.size)}/${hostIps.size} IPs auf UDP 3671)...",
-                            frac
                         )
-                        for (ip in batch) {
-                            sendUdpSafe(descReq, ip)
-                        }
-                        delay(18)
-                    }
-                }
+                        val ssdpJob = launch { discoverSsdpControllers(binding, ssdp, session.issues) }
+                        val enriched = mutableSetOf<Pair<String, Int>>()
 
-                // Wait window for incoming UDP replies + send targeted enrichment requests to discovered hosts
-                emitSnapshot("Stufe 3/4: Detail-Abfrage (Tunnel-Slots, Busspannung & Zusatzadressen)...", 0.78f)
-                delay(320)
-                for (foundIp in candidatesByIp.keys.toList()) {
-                    sendUdpSafe(descReq, foundIp)
-                    sendUdpSafe(searchV2Dibs, foundIp)
-                }
-                delay(350)
-
-                val ssdpHits = runCatching { ssdpJob.await() }.getOrDefault(emptyMap())
-
-                // Merge any SSDP or mDNS Merten/Wiser/spaceLYnk controllers
-                val extraControllerIps = (ssdpHits.keys + mdnsHintsByIp.keys + listOfNotNull(cleanManualIp)).distinct()
-                for (ip in extraControllerIps) {
-                    val hintText = listOfNotNull(ssdpHits[ip], mdnsHintsByIp[ip]).joinToString(" • ")
-                    if (candidatesByIp.containsKey(ip)) {
-                        candidatesByIp[ip]?.let { acc ->
-                            if (ssdpHits.containsKey(ip)) acc.discoveryVectors.add("SSDP/UPnP")
-                            if (mdnsHintsByIp.containsKey(ip)) acc.discoveryVectors.add("mDNS")
-                            if (acc.httpServerTitle.isNullOrBlank() && hintText.isNotBlank()) {
-                                acc.httpServerTitle = hintText.take(100)
+                        // Only this coroutine mutates the devices and publishes progress.
+                        fun handle(packet: ReceivedPacket) {
+                            val reply = session.accept(packet) ?: return
+                            mergeKnxFrame(reply)
+                            if (session.canContact(reply.ip) && reply.ip == packet.ip &&
+                                enriched.add(reply.ip to reply.port)
+                            ) {
+                                // The advertised control port need not be the discovery port.
+                                send(description, reply.ip, reply.port)
+                                send(extended, reply.ip)
                             }
                         }
-                    } else if (looksLikeMertenOrKnxHint(hintText) || ip == cleanManualIp) {
-                        // Probe TCP 3671 + HTTP before adding non-UDP controller (e.g. Wiser / spaceLYnk / TCP-only Secure)
-                        val tcp3671 = probeTcpPort(lanBinding.network, ip, KnxProtocolParser.KNX_PORT, 550)
-                        val httpProbe = probeHttpSignature(lanBinding.network, ip)
-                        if (tcp3671 || (httpProbe != null && looksLikeMertenOrKnxHint("${httpProbe.second} $hintText"))) {
-                            val acc = CandidateAccumulator(
-                                ipAddress = ip,
-                                port = KnxProtocolParser.KNX_PORT,
-                                friendlyName = httpProbe?.second?.takeIf { it.isNotBlank() }
-                                    ?: hintText.ifBlank { "KNX IP Controller ($ip)" },
-                                tcpKnxSupported = tcp3671,
-                                httpWebUiUrl = httpProbe?.first,
-                                httpServerTitle = httpProbe?.second ?: hintText.takeIf { it.isNotBlank() }
-                            )
-                            if (tcp3671) acc.discoveryVectors.add("TCP 3671")
-                            if (ssdpHits.containsKey(ip)) acc.discoveryVectors.add("SSDP/UPnP")
-                            if (mdnsHintsByIp.containsKey(ip)) acc.discoveryVectors.add("mDNS")
-                            if (httpProbe != null) acc.discoveryVectors.add("HTTP Web-UI")
-                            candidatesByIp[ip] = acc
+
+                        fun searchLan() {
+                            val multicast = KnxProtocolParser.KNX_MULTICAST_IP
+                            if (groupSearch != null) send(groupSearch, multicast, groupRequest = true)
+                            send(search, multicast)
+                            send(bare, multicast)
+                            send(extended, multicast)
+                            send(auto, multicast)
+                            if (snap.broadcastIpv4 != "255.255.255.255") {
+                                send(search, snap.broadcastIpv4)
+                                if (groupSearch != null) send(groupSearch, snap.broadcastIpv4, groupRequest = true)
+                            }
+                            if (target != null) {
+                                send(search, target)
+                                send(extended, target)
+                                send(description, target)
+                                send(KnxProtocolParser.buildDescriptionRequest(ByteArray(4), 0), target)
+                            }
+                        }
+
+                        try {
+                            snapshot("Suche InSideControl und andere KNX/IP-Gateways …", 0.05f)
+                            searchLan()
+                            val neighbors = NetworkEnvironmentInspector
+                                .computeSubnetHostIps(snap.localIpv4, snap.cidrPrefix)
+                                .filter { it != target && session.canContact(it) }
+                            val batches = neighbors.chunked(28)
+                            batches.forEachIndexed { index, batch ->
+                                ensureActive()
+                                for (ip in batch) send(description, ip)
+                                delay(18)
+                                repeat(16) {
+                                    val packet = incoming.tryReceive().getOrNull()
+                                    if (packet != null) handle(packet)
+                                }
+                                snapshot("KNX-Direktanfragen im lokalen Netz (${index + 1}/${batches.size})",
+                                    0.05f + 0.12f * (index + 1) / batches.size)
+                            }
+
+                            // Keep receivers open for a full response window after the repeated search.
+                            val repeatAt = nowMs() + 1_000L
+                            var deadline = repeatAt + KnxDiscoverySession.LISTEN_MS
+                            var repeated = false
+                            var nextProgress = 0L
+                            while (isActive) {
+                                val now = nowMs()
+                                if (!repeated && now >= repeatAt) {
+                                    searchLan()
+                                    repeated = true
+                                    deadline = nowMs() + KnxDiscoverySession.LISTEN_MS
+                                }
+                                val left = deadline - now
+                                if (left <= 0) break
+                                if (now >= nextProgress) {
+                                    val seconds = (left + 999) / 1000
+                                    val label = if (session.snapshot().groupRequestSent)
+                                        "Warte auf KNX-Antworten, auch von alten IPs · $seconds s"
+                                    else "Warte auf KNX-Antworten · $seconds s"
+                                    snapshot(label, 0.18f + 0.70f * (1f - left / 11_000f).coerceIn(0f, 1f))
+                                    nextProgress = now + 250L
+                                }
+                                val packet = withTimeoutOrNull(minOf(left, 200L)) { incoming.receive() }
+                                if (packet != null) handle(packet)
+                            }
+                        } finally {
+                            receivers.forEach { it.cancel() }
+                            socket.close()
+                            listener?.close()
+                            ssdpJob.cancel()
+                            incoming.cancel()
                         }
                     }
                 }
-
-                // STAGE 4: Enrich all discovered KNX gateways with TCP 3671 & Web-UI check (Wiser / spaceLYnk / Router Web)
-                val finalCandidates = candidatesByIp.values.toList()
-                if (finalCandidates.isNotEmpty()) {
-                    emitSnapshot("Stufe 4/4: Prüfe KNX-TCP/Secure & Web-Oberflächen (${finalCandidates.size} Geräte)...", 0.90f)
-                    finalCandidates.map { acc ->
-                        async {
-                            val tcpOpen = probeTcpPort(lanBinding.network, acc.ipAddress, acc.port, 500)
-                            val httpInfo = probeHttpSignature(lanBinding.network, acc.ipAddress)
-                            synchronized(acc) {
-                                acc.tcpKnxSupported = acc.tcpKnxSupported || tcpOpen
-                                if (httpInfo != null) {
-                                    acc.httpWebUiUrl = httpInfo.first
-                                    if (!httpInfo.second.isNullOrBlank()) {
-                                        acc.httpServerTitle = httpInfo.second
-                                    }
-                                    acc.discoveryVectors.add("Web-UI")
-                                }
-                                mdnsHintsByIp[acc.ipAddress]?.let {
-                                    acc.discoveryVectors.add("mDNS")
-                                }
-                            }
-                        }
-                    }.awaitAll()
-                }
-
-                keepReceiving = false
-                runCatching { unicastSocket.close() }
-                runCatching { multicastSocket?.close() }
-                unicastReceiverJob.cancel()
-                multicastReceiverJob.cancel()
             }
+
+            // Controllers can advertise their own name but have no KNXnet/IP service enabled.
+            // Keep those hints separate from confirmed KNX devices, even if a TCP port is open.
+            val announced = (mdns.keys.toList() + ssdp.keys).filter { session.canContact(it) }.distinct().take(16)
+            val endpoints = (candidatesByIp.keys + listOfNotNull(target) + announced)
+                .distinct().filter { session.canContact(it) }
+            if (endpoints.isNotEmpty()) {
+                snapshot("Prüfe erkannte Geräte und Controller-Hinweise …", 0.92f)
+                endpoints.chunked(6).forEach { batch ->
+                    coroutineScope {
+                        batch.map { ip ->
+                            async {
+                                val tcp = probeTcpPort(binding.network, ip,
+                                    candidatesByIp[ip]?.port ?: KnxProtocolParser.KNX_PORT, 500)
+                                Triple(ip, tcp, probeHttpSignature(binding.network, ip))
+                            }
+                        }.awaitAll()
+                    }.forEach { (ip, tcp, web) ->
+                        val acc = candidatesByIp[ip]
+                        val sources = listOfNotNull(
+                            if (ssdp.containsKey(ip)) "SSDP" else null,
+                            if (mdns.containsKey(ip)) "mDNS" else null
+                        )
+                        if (acc != null) {
+                            acc.tcpKnxSupported = tcp
+                            acc.discoveryVectors.addAll(sources)
+                            acc.httpWebUiUrl = web?.first
+                            acc.httpServerTitle = web?.second
+                            if (web != null) acc.discoveryVectors.add("Web-UI")
+                        } else {
+                            val name = listOfNotNull(mdns[ip], ssdp[ip], web?.second)
+                                .firstOrNull { looksLikeMertenOrKnxHint(it) }
+                            if (name != null || sources.isNotEmpty() || tcp) {
+                                val via = sources + listOfNotNull(
+                                    if (tcp) "TCP 3671" else null, if (web != null) "HTTP" else null)
+                                hints += "$ip · ${name?.take(64) ?: "Controller"} (${via.joinToString()})"
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            session.issues.add("Netzwerkzugriff abgebrochen", e)
         } finally {
-            nsdCleanups.forEach { cleanup -> runCatching { cleanup() } }
-            runCatching { unicastSocket.close() }
-            runCatching { multicastSocket?.close() }
-            runCatching {
-                if (multicastLock?.isHeld == true) multicastLock.release()
+            cleanups.forEach { cleanup ->
+                try { cleanup() } catch (e: Exception) { session.issues.add("mDNS beenden", e) }
+            }
+            try {
+                lock?.takeIf { it.isHeld }?.release()
+            } catch (e: Exception) {
+                session.issues.add("Multicast-Lock freigeben", e)
             }
         }
+        val confirmed = uniqueDevices()
+        val outside = confirmed.count { !session.isLocal(it.ipAddress) }
+        val result = session.resultLabel(confirmed.size, outside, hints.size)
+        val metrics = session.snapshot()
+        RemoteDebugLogger.log(if (metrics.issues.isEmpty()) LogLevel.INFO else LogLevel.WARN,
+            "Discovery", "$result Gesendet ${session.sent}, Sendefehler ${metrics.sendFailures}, " +
+                "UDP ${metrics.rawPackets}, KNX ${session.accepted}, verworfen ${metrics.rejected}, " +
+                "sonstige ${metrics.unrelated}, Gruppenempfang ${metrics.groupReplies}, " +
+                "Gruppenanfrage ${metrics.groupRequestSent}. ${metrics.issues.joinToString()}")
+        snapshot(result, 1f)
+    }
 
-        val finalDevices = candidatesByIp.values
-            .map { buildDiscoveredDevice(it) }
-            .sortedWith(
-                compareBy<DiscoveredKnxDevice> { it.matchTier.sortPriority }
-                    .thenBy { it.ipAddress }
-            )
+    private fun nowMs() = System.nanoTime() / 1_000_000L
 
-        val totalMs = System.currentTimeMillis() - scanStartedAt
-        val mertenCount = finalDevices.count { it.matchTier != MertenMatchTier.STANDARD_KNX_GATEWAY }
-        RemoteDebugLogger.log(
-            LogLevel.INFO,
-            "Discovery",
-            "Scan abgeschlossen in ${totalMs}ms: ${finalDevices.size} KNX-Gerät(e) gefunden ($mertenCount Merten/OEM), $packetsSent Pakete gesendet, $responsesReceived Antworten."
-        )
-
-        val summaryLabel = when {
-            finalDevices.isEmpty() -> "Scan abgeschlossen (${totalMs} ms) — Keine KNXnet/IP Schnittstelle im Subnetz ${snap.subnetCidrLabel} gefunden."
-            mertenCount > 0 -> "Merten KNX Anlage erkannt: $mertenCount Merten/OEM-Gateway(s) (${finalDevices.size} KNX-Geräte gesamt)"
-            else -> "${finalDevices.size} KNXnet/IP Schnittstelle(n) im Netzwerk erkannt"
+    private fun bindLanSocket(socket: MulticastSocket, binding: ResolvedLanBinding, issues: DiscoveryIssues) {
+        socket.soTimeout = 200
+        binding.network?.bindSocket(socket)
+        socket.bind(InetSocketAddress(requireNotNull(binding.localAddress), 0))
+        try {
+            socket.timeToLive = 1
+            binding.networkInterface?.let { socket.networkInterface = it }
+        } catch (e: Exception) {
+            // The socket remains bound to the selected LAN for direct KNX requests.
+            issues.add("Multicast-Schnittstelle", e)
         }
+    }
 
-        onProgress(
-            ScanProgressUpdate(
-                phaseLabel = summaryLabel,
-                progressFraction = 1f,
-                devices = finalDevices,
-                packetsSent = packetsSent,
-                responsesReceived = responsesReceived
-            )
-        )
+    private fun openGroupSocket(
+        binding: ResolvedLanBinding,
+        group: InetAddress,
+        issues: DiscoveryIssues
+    ): MulticastSocket? {
+        var opened: MulticastSocket? = null
+        return try {
+            val iface = requireNotNull(binding.networkInterface)
+            val sock = MulticastSocket(null)
+            opened = sock
+            sock.reuseAddress = true
+            sock.soTimeout = 200
+            binding.network?.bindSocket(sock)
+            sock.bind(InetSocketAddress(KnxProtocolParser.KNX_PORT))
+            sock.joinGroup(InetSocketAddress(group, KnxProtocolParser.KNX_PORT), iface)
+            sock
+        } catch (e: Exception) {
+            opened?.close()
+            issues.add("Multicast-Empfang nicht verfügbar", e)
+            null
+        }
+    }
 
-        finalDevices
+    private suspend fun receivePackets(
+        socket: DatagramSocket,
+        group: Boolean,
+        inbox: Channel<ReceivedPacket>,
+        issues: DiscoveryIssues
+    ) {
+        val buf = ByteArray(4096)
+        while (currentCoroutineContext().isActive) {
+            val packet = DatagramPacket(buf, buf.size)
+            try {
+                socket.receive(packet)
+            } catch (_: SocketTimeoutException) {
+                continue
+            } catch (e: Exception) {
+                if (currentCoroutineContext().isActive && !socket.isClosed) {
+                    issues.add(if (group) "Multicast-Empfang" else "UDP-Empfang", e)
+                }
+                break
+            }
+            val ip = (packet.address as? Inet4Address)?.hostAddress ?: continue
+            inbox.send(ReceivedPacket(ip, packet.port, buf.copyOf(packet.length), group))
+        }
     }
 
     private fun buildDiscoveredDevice(acc: CandidateAccumulator): DiscoveredKnxDevice {
@@ -541,14 +498,15 @@ object KnxDiscoveryEngine {
             detectedModelHint = classification.detectedModelHint,
             matchTier = classification.matchTier,
             matchReasons = classification.matchReasons,
-            responseTimeMs = if (acc.bestResponseTimeMs == 9999L) 0L else acc.bestResponseTimeMs,
+            responseTimeMs = if (acc.bestResponseTimeMs == Long.MAX_VALUE) 0L else acc.bestResponseTimeMs,
             lastSeenLabel = SimpleDateFormat("HH:mm:ss", Locale.GERMANY).format(Date())
         )
     }
 
     private fun startNsdListeners(
         context: Context,
-        sink: ConcurrentHashMap<String, String>
+        sink: ConcurrentHashMap<String, String>,
+        issues: DiscoveryIssues
     ): List<() -> Unit> {
         val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return emptyList()
         val serviceTypes = listOf("_knx._tcp.", "_http._tcp.")
@@ -563,25 +521,25 @@ object KnxDiscoveryEngine {
                         @Suppress("DEPRECATION")
                         runCatching {
                             nsd.resolveService(service, object : NsdManager.ResolveListener {
-                                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+                                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) { issues.add("mDNS ($errorCode)") }
                                 override fun onServiceResolved(resolvedInfo: NsdServiceInfo) {
                                     @Suppress("DEPRECATION")
                                     val hostIp = (resolvedInfo.host as? Inet4Address)?.hostAddress ?: return
                                     sink[hostIp] = "${resolvedInfo.serviceName} ($svcType)"
                                 }
                             })
-                        }
+                        }.onFailure { issues.add("mDNS-Auflösung") }
                     }
                 }
                 override fun onServiceLost(service: NsdServiceInfo) {}
                 override fun onDiscoveryStopped(serviceType: String) {}
-                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
-                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { issues.add("mDNS ($errorCode)") }
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) { issues.add("mDNS ($errorCode)") }
             }
             val started = runCatching {
                 nsd.discoverServices(svcType, NsdManager.PROTOCOL_DNS_SD, listener)
                 true
-            }.getOrDefault(false)
+            }.onFailure { issues.add("mDNS starten") }.getOrDefault(false)
             if (started) {
                 cleanups += { nsd.stopServiceDiscovery(listener) }
             }
@@ -589,51 +547,50 @@ object KnxDiscoveryEngine {
         return cleanups
     }
 
-    private fun discoverSsdpControllers(network: Network?): Map<String, String> {
-        val results = mutableMapOf<String, String>()
-        val sock = runCatching {
-            DatagramSocket().apply {
-                soTimeout = 350
-                network?.let { runCatching { it.bindSocket(this) } }
-            }
-        }.getOrNull() ?: return results
-
+    private suspend fun discoverSsdpControllers(
+        binding: ResolvedLanBinding,
+        results: ConcurrentHashMap<String, String>,
+        issues: DiscoveryIssues
+    ) {
         try {
-            val query = buildString {
-                append("M-SEARCH * HTTP/1.1\r\n")
-                append("HOST: $SSDP_MULTICAST_IP:$SSDP_PORT\r\n")
-                append("MAN: \"ssdp:discover\"\r\n")
-                append("MX: 1\r\n")
-                append("ST: ssdp:all\r\n\r\n")
-            }.toByteArray(StandardCharsets.UTF_8)
+            MulticastSocket(null).use { sock ->
+                bindLanSocket(sock, binding, issues)
+                val query = buildString {
+                    append("M-SEARCH * HTTP/1.1\r\n")
+                    append("HOST: $SSDP_MULTICAST_IP:$SSDP_PORT\r\n")
+                    append("MAN: \"ssdp:discover\"\r\n")
+                    append("MX: 1\r\n")
+                    append("ST: ssdp:all\r\n\r\n")
+                }.toByteArray(StandardCharsets.UTF_8)
 
-            val dest = InetAddress.getByName(SSDP_MULTICAST_IP)
-            runCatching { sock.send(DatagramPacket(query, query.size, dest, SSDP_PORT)) }
+                val dest = InetAddress.getByName(SSDP_MULTICAST_IP)
+                sock.send(DatagramPacket(query, query.size, dest, SSDP_PORT))
 
-            val deadline = System.currentTimeMillis() + 750L
-            val buf = ByteArray(1500)
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    val pkt = DatagramPacket(buf, buf.size)
-                    sock.receive(pkt)
-                    val ip = (pkt.address as? Inet4Address)?.hostAddress ?: continue
-                    val text = String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8)
-                    val serverLine = text.lineSequence()
-                        .firstOrNull { it.startsWith("SERVER:", ignoreCase = true) }
-                        ?.substringAfter(":")?.trim().orEmpty()
-                    if (looksLikeMertenOrKnxHint(text)) {
-                        results[ip] = serverLine.ifBlank { "UPnP KNX/Merten Gerät" }
+                val deadline = nowMs() + 1_500L
+                val buf = ByteArray(1500)
+                while (currentCoroutineContext().isActive && nowMs() < deadline) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        val ip = (pkt.address as? Inet4Address)?.hostAddress ?: continue
+                        val text = String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8)
+                        val serverLine = text.lineSequence()
+                            .firstOrNull { it.startsWith("SERVER:", ignoreCase = true) }
+                            ?.substringAfter(":")?.trim().orEmpty()
+                        if (looksLikeMertenOrKnxHint(text)) {
+                            results[ip] = serverLine.ifBlank { "UPnP KNX/Merten Gerät" }
+                        }
+                    } catch (_: SocketTimeoutException) {
+                        // One quiet polling interval does not close the MX response window.
+                        continue
                     }
-                } catch (_: SocketTimeoutException) {
-                    break
-                } catch (_: Throwable) {
-                    break
                 }
             }
-        } finally {
-            runCatching { sock.close() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            issues.add("SSDP", e)
         }
-        return results
     }
 
     private fun probeTcpPort(network: Network?, ip: String, port: Int, timeoutMs: Int): Boolean {
@@ -656,7 +613,7 @@ object KnxDiscoveryEngine {
                     requestMethod = "GET"
                     connectTimeout = 700
                     readTimeout = 700
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
                     setRequestProperty("User-Agent", "Merten-KNX-Scanner")
                 }
                 try {
@@ -689,6 +646,7 @@ object KnxDiscoveryEngine {
 
     private fun looksLikeMertenOrKnxHint(text: String): Boolean {
         if (text.isBlank()) return false
+        if (KnxVendorClassifier.isInsideControl(text)) return true
         val l = text.lowercase(Locale.ROOT)
         return listOf(
             "merten",
