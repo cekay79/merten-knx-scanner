@@ -1,10 +1,10 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0.0",
-  "title": "Build #1 (v1.0.0)",
-  "notes": "Build #1 (v1.0.0): Automatische 4-Stufen Merten KNX Netzwerk-Erkennung, Tunnel-Test & Read-Only Live-Bus-Monitor",
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "title": "Build #2 (v1.1.0)",
+  "notes": "Verbesserte Suche nach InSideControl-Gateways mit alter IP im selben LAN. Neue Hinweise zu fremden Subnetzen, KNX-Antworten und WLAN-Problemen.",
   "apkFileName": "merten-knx-scanner.apk",
-  "apkSizeBytes": 2601889,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk",
-  "publishedAt": "2026-12-27T11:56:13Z"
+  "apkSizeBytes": 2618269,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=2",
+  "publishedAt": "2026-12-27T18:48:03Z"
 }
