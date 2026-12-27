@@ -33,7 +33,9 @@ data class ParsedConnectResponse(
     val channelId: Int,
     val statusCode: Int,
     val assignedIndividualAddress: String?,
-    val statusMessage: String
+    val statusMessage: String,
+    val dataEndpointIp: String? = null,
+    val dataEndpointPort: Int? = null
 )
 
 data class ParsedTunnellingEnvelope(
@@ -452,79 +454,58 @@ object KnxProtocolParser {
         )
     }
 
+    // A monitor datagram contains exactly one frame. The receive buffer can be larger.
+    internal fun monitorService(raw: ByteArray, length: Int): Int? {
+        if (length !in KNX_HEADER_SIZE..raw.size || raw[0].toInt() != KNX_HEADER_SIZE ||
+            raw[1].toInt() != KNX_VERSION_10 || readUInt16(raw, 4) != length) return null
+        return readUInt16(raw, 2)
+    }
+
     fun parseConnectResponse(raw: ByteArray, length: Int = raw.size): ParsedConnectResponse? {
-        if (length < 8 || raw.size < length) return null
-        if ((raw[0].toInt() and 0xFF) != KNX_HEADER_SIZE) return null
-        val serviceType = readUInt16(raw, 2)
-        if (serviceType != SERVICE_CONNECT_RESPONSE) return null
-
-        val channelId = raw[6].toInt() and 0xFF
+        if (length < 8 || monitorService(raw, length) != SERVICE_CONNECT_RESPONSE) return null
+        val channel = raw[6].toInt() and 0xFF
         val status = raw[7].toInt() and 0xFF
-        if (status != 0x00) {
-            return ParsedConnectResponse(
-                channelId = channelId,
-                statusCode = status,
-                assignedIndividualAddress = null,
-                statusMessage = describeConnectStatus(status)
-            )
-        }
+        if (status != 0) return ParsedConnectResponse(channel, status, null, describeConnectStatus(status))
 
-        // Data endpoint HPAI starts at 8, CRD follows after HPAI
-        var assignedIa: String? = null
-        if (length >= 20) {
-            val hpaiLen = raw[8].toInt() and 0xFF
-            val crdOffset = 8 + hpaiLen
-            if (crdOffset + 4 <= length) {
-                val crdLen = raw[crdOffset].toInt() and 0xFF
-                val connType = raw[crdOffset + 1].toInt() and 0xFF
-                if (crdLen >= 4 && connType == 0x04) {
-                    assignedIa = formatIndividualAddress(readUInt16(raw, crdOffset + 2))
-                }
-            }
-        }
-
+        // Successful UDP link-layer connection: HPAI followed by tunnelling CRD.
+        if (length != 20 || raw[8].toInt() != 8 || raw[9].toInt() != HPAI_IPV4_UDP ||
+            raw[16].toInt() != 4 || raw[17].toInt() != 4) return null
+        val ia = formatIndividualAddress(readUInt16(raw, 18))
         return ParsedConnectResponse(
-            channelId = channelId,
-            statusCode = 0x00,
-            assignedIndividualAddress = assignedIa,
-            statusMessage = "OK (Tunnel-Kanal #$channelId${assignedIa?.let { ", IA $it" }.orEmpty()})"
+            channel, status, ia, "OK (Tunnel-Kanal #$channel, IA $ia)",
+            dataEndpointIp = formatIpv4(raw, 10).takeUnless { it == "0.0.0.0" },
+            dataEndpointPort = readUInt16(raw, 14).takeUnless { it == 0 }
         )
     }
+
+    internal fun connectionStatus(raw: ByteArray, length: Int, channel: Int): Int? {
+        if (length != 8 || monitorService(raw, length) != SERVICE_CONNECTIONSTATE_RESPONSE ||
+            (raw[6].toInt() and 0xFF) != channel) return null
+        return raw[7].toInt() and 0xFF
+    }
+
+    internal fun isDisconnectRequest(raw: ByteArray, length: Int, channel: Int): Boolean =
+        length == 16 && monitorService(raw, length) == SERVICE_DISCONNECT_REQUEST &&
+            (raw[6].toInt() and 0xFF) == channel && raw[7].toInt() == 0 &&
+            raw[8].toInt() == 8 && raw[9].toInt() == HPAI_IPV4_UDP
+
+    internal fun buildDisconnectResponse(channel: Int): ByteArray =
+        byteArrayOf(0x06, 0x10, 0x02, 0x0A, 0, 8, channel.toByte(), 0)
 
     fun parseTunnellingOrRoutingTelegram(
         raw: ByteArray,
         length: Int = raw.size
     ): Pair<ParsedTunnellingEnvelope?, KnxBusTelegram?> {
-        if (length < 10 || raw.size < length) return null to null
-        if ((raw[0].toInt() and 0xFF) != KNX_HEADER_SIZE) return null to null
-        val serviceType = readUInt16(raw, 2)
-
-        return when (serviceType) {
+        return when (monitorService(raw, length)) {
             SERVICE_TUNNELLING_REQUEST -> {
-                val connHeaderLen = raw[6].toInt() and 0xFF
-                if (connHeaderLen < 4 || 6 + connHeaderLen >= length) return null to null
-                val channelId = raw[7].toInt() and 0xFF
+                if (length <= 10 || raw[6].toInt() != 4 || raw[9].toInt() != 0) return null to null
+                val channel = raw[7].toInt() and 0xFF
                 val seq = raw[8].toInt() and 0xFF
-                val cemiOffset = 6 + connHeaderLen
-                val telegram = parseCemiTelegram(
-                    raw = raw,
-                    cemiOffset = cemiOffset,
-                    endExclusive = length,
-                    viaTransport = "Tunnel #$channelId"
-                )
-                ParsedTunnellingEnvelope(channelId, seq, telegram) to telegram
+                // ACK valid transport frames even when cEMI is irrelevant for group learning.
+                val telegram = parseCemiTelegram(raw, 10, length, "Tunnel #$channel")
+                ParsedTunnellingEnvelope(channel, seq, telegram) to telegram
             }
-
-            SERVICE_ROUTING_INDICATION -> {
-                val telegram = parseCemiTelegram(
-                    raw = raw,
-                    cemiOffset = 6,
-                    endExclusive = length,
-                    viaTransport = "IP-Routing"
-                )
-                null to telegram
-            }
-
+            SERVICE_ROUTING_INDICATION -> null to parseCemiTelegram(raw, 6, length, "IP-Routing")
             else -> null to null
         }
     }
@@ -535,85 +516,65 @@ object KnxProtocolParser {
         endExclusive: Int,
         viaTransport: String
     ): KnxBusTelegram? {
-        if (cemiOffset + 9 > endExclusive) return null
-        val messageCode = raw[cemiOffset].toInt() and 0xFF
-        // L_Data.ind = 0x29, L_Data.con = 0x2E, L_Data.req = 0x11
-        if (messageCode != 0x29 && messageCode != 0x2E && messageCode != 0x11) return null
-
-        val addInfoLen = raw[cemiOffset + 1].toInt() and 0xFF
-        val base = cemiOffset + 2 + addInfoLen
-        if (base + 8 > endExclusive) return null
-
-        val ctrl2 = raw[base + 1].toInt() and 0xFF
-        val isGroupAddress = (ctrl2 and 0x80) != 0
-        val srcIa = formatIndividualAddress(readUInt16(raw, base + 2))
-        val dstWord = readUInt16(raw, base + 4)
-        val dstFormatted = if (isGroupAddress) {
-            formatGroupAddress3Level(dstWord)
-        } else {
-            formatIndividualAddress(dstWord)
+        if (endExclusive !in 0..raw.size || cemiOffset !in 0..(endExclusive - 11)) return null
+        // Only L_Data.ind is a received bus event. Exclude requests and confirmations.
+        if (raw[cemiOffset].toInt() != 0x29) return null
+        val base = cemiOffset + 2 + (raw[cemiOffset + 1].toInt() and 0xFF)
+        if (base + 9 > endExclusive) return null
+        var info = cemiOffset + 2
+        while (info < base) {
+            if (info + 2 > base) return null
+            info += 2 + (raw[info + 1].toInt() and 0xFF)
+            if (info > base) return null
         }
-
-        val npduLen = raw[base + 6].toInt() and 0xFF
-        val tpciApciHi = raw[base + 7].toInt() and 0xFF
-        if (base + 8 >= endExclusive) {
-            // Transport control frame without APCI
-            return null
+        val destination = readUInt16(raw, base + 4)
+        if ((raw[base + 1].toInt() and 0x80) == 0 || destination == 0) return null
+        val npduLength = raw[base + 6].toInt() and 0xFF
+        if (npduLength < 1 || base + 8 + npduLength != endExclusive) return null
+        // Unnumbered data TPDU and the two high APCI bits must all be zero.
+        if (raw[base + 7].toInt() != 0) return null
+        val apci = raw[base + 8].toInt() and 0xFF
+        val op = when (apci and 0xC0) {
+            0 -> if (apci == 0 && npduLength == 1) "GroupRead" else return null
+            0x40 -> "GroupResponse"
+            0x80 -> "GroupWrite"
+            else -> return null
         }
-        val apciLo = raw[base + 8].toInt() and 0xFF
-        val apci10Bit = ((tpciApciHi and 0x03) shl 8) or apciLo
-        val apciGroupOp = apci10Bit and 0x03C0
-
-        val apciLabel = when (apciGroupOp) {
-            0x0000 -> "GroupRead"
-            0x0040 -> "GroupResponse"
-            0x0080 -> "GroupWrite"
-            else -> "APCI 0x${apci10Bit.toString(16).uppercase(Locale.ROOT)}"
+        val inline = npduLength == 1 && op != "GroupRead"
+        val payload = when {
+            inline -> listOf(apci and 0x3F)
+            op == "GroupRead" -> emptyList()
+            (apci and 0x3F) != 0 -> return null
+            else -> (base + 9 until endExclusive).map { raw[it].toInt() and 0xFF }
         }
-
-        val payloadBytesCount = (npduLen - 1).coerceAtLeast(0)
-        val payloadStart = base + 9
-        val payloadEnd = (payloadStart + payloadBytesCount).coerceAtMost(endExclusive)
-        val extraPayload = if (payloadEnd > payloadStart) {
-            raw.copyOfRange(payloadStart, payloadEnd)
-        } else {
-            ByteArray(0)
-        }
-
-        val decodedValue = when {
-            apciGroupOp == 0x0000 -> "Status-Abfrage"
-            extraPayload.isEmpty() -> {
-                // 6-bit small payload inside apciLo & 0x3F (e.g., DPT 1 boolean or DPT 3 dimming)
-                val sixBit = apciLo and 0x3F
-                when (sixBit) {
-                    0 -> "AUS (0)"
-                    1 -> "EIN (1)"
-                    else -> "$sixBit (6-Bit 0x${sixBit.toString(16).uppercase(Locale.ROOT)})"
-                }
+        // KNX telegrams carry no DPT. Keep the unsigned value and mark all interpretations.
+        val decoded = when {
+            payload.isEmpty() -> "Status-Abfrage"
+            inline -> when (val value = payload.single()) {
+                0 -> "0 (evtl. AUS)"
+                1 -> "1 (evtl. EIN)"
+                else -> "$value (inline)"
             }
-            extraPayload.size == 1 -> {
-                val u8 = extraPayload[0].toInt() and 0xFF
-                val pct = ((u8 * 100) / 255)
-                "$u8 ($pct % • 0x${u8.toString(16).uppercase(Locale.ROOT).padStart(2, '0')})"
+            payload.size == 1 -> "${payload[0]} (evtl. ${(payload[0] * 100 + 127) / 255} %)"
+            payload.size == 2 -> {
+                val value = decodeKnxFloat16(payload[0].toByte(), payload[1].toByte())
+                val hex = toHexString(raw.copyOfRange(base + 9, endExclusive))
+                if (hex == "7F FF") hex else String.format(Locale.GERMANY, "%s (evtl. DPT 9, %.2f)", hex, value)
             }
-            extraPayload.size == 2 -> {
-                val dpt9 = decodeKnxFloat16(extraPayload[0], extraPayload[1])
-                val hex = toHexString(extraPayload)
-                String.format(Locale.GERMANY, "%.2f (DPT9) • %s", dpt9, hex)
-            }
-            else -> toHexString(extraPayload)
+            else -> toHexString(raw.copyOfRange(base + 9, endExclusive))
         }
-
         return KnxBusTelegram(
             id = UUID.randomUUID().toString(),
             timestampLabel = SimpleDateFormat("HH:mm:ss.SSS", Locale.GERMANY).format(Date()),
-            sourceAddress = srcIa,
-            destinationAddress = dstFormatted,
-            isGroupAddress = isGroupAddress,
-            apciType = apciLabel,
-            decodedValue = decodedValue,
+            sourceAddress = formatIndividualAddress(readUInt16(raw, base + 2)),
+            destinationAddress = formatGroupAddress3Level(destination),
+            isGroupAddress = true,
+            apciType = op,
+            decodedValue = decoded,
             rawHex = toHexString(raw.copyOfRange(cemiOffset, endExclusive)),
-            viaTransport = viaTransport
+            viaTransport = viaTransport,
+            payload = payload,
+            inlineValue = inline
         )
     }
 
@@ -750,9 +711,14 @@ object KnxProtocolParser {
         }
     }
 
-    fun toHexString(bytes: ByteArray): String {
-        return bytes.joinToString(" ") { b ->
-            String.format(Locale.ROOT, "%02X", b.toInt() and 0xFF)
+    private const val HEX_DIGITS = "0123456789ABCDEF"
+
+    fun toHexString(bytes: ByteArray): String = buildString(bytes.size * 3) {
+        for (byte in bytes) {
+            if (isNotEmpty()) append(' ')
+            val value = byte.toInt() and 0xFF
+            append(HEX_DIGITS[value ushr 4])
+            append(HEX_DIGITS[value and 0x0F])
         }
     }
 }

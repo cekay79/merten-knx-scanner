@@ -85,7 +85,10 @@ data class KnxBusTelegram(
     val apciType: String,
     val decodedValue: String,
     val rawHex: String,
-    val viaTransport: String
+    val viaTransport: String,
+    // Empty for reads, one low-six-bit value for inline data, unsigned octets otherwise.
+    val payload: List<Int> = emptyList(),
+    val inlineValue: Boolean = false
 )
 
 data class LocalLanSnapshot(

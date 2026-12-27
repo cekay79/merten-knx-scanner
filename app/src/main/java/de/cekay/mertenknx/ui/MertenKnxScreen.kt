@@ -1,6 +1,14 @@
 package de.cekay.mertenknx.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -66,7 +74,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -106,15 +113,32 @@ fun MertenKnxScreen(
     activity: Activity,
     vm: KnxScannerViewModel = viewModel()
 ) {
-    val uiState by vm.uiState.collectAsState()
-    val logs by RemoteDebugLogger.logs.collectAsState()
-    val currentUser by RemoteDebugLogger.currentUser.collectAsState()
-    val cloudStatus by RemoteDebugLogger.cloudStatus.collectAsState()
-    val cloudCount by RemoteDebugLogger.cloudSyncedCount.collectAsState()
+    val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val logs by RemoteDebugLogger.logs.collectAsStateWithLifecycle()
+    val currentUser by RemoteDebugLogger.currentUser.collectAsStateWithLifecycle()
+    val cloudStatus by RemoteDebugLogger.cloudStatus.collectAsStateWithLifecycle()
+    val cloudCount by RemoteDebugLogger.cloudSyncedCount.collectAsStateWithLifecycle()
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val learning by vm.bus.state.collectAsStateWithLifecycle()
+    var selectedTab by rememberSaveable { mutableIntStateOf(if (learning.active) 3 else 0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    val requestNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (!allowed) scope.launch {
+            snackbarHostState.showSnackbar("Benachrichtigungen aus. Beende die Aufnahme in der App.")
+        }
+    }
+    LaunchedEffect(learning.active) {
+        if (learning.active && Build.VERSION.SDK_INT >= 33 &&
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            val prefs = activity.getSharedPreferences("bus_permissions", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked", false)) {
+                prefs.edit().putBoolean("asked", true).apply()
+                requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -198,7 +222,7 @@ fun MertenKnxScreen(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Search, contentDescription = "Scanner") },
-                    label = { Text("Anlagen (${uiState.devices.size})") }
+                    label = { Text("Anlagen") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
@@ -206,10 +230,16 @@ fun MertenKnxScreen(
                     icon = { Icon(Icons.Default.PlayArrow, contentDescription = "Live-Bus") },
                     label = {
                         Text(
-                            if (uiState.isBusMonitorRunning) "Bus LIVE (${uiState.telegrams.size})"
-                            else "Bus-Monitor"
+                            if (uiState.isBusMonitorRunning) "Bus LIVE"
+                            else "Live-Bus"
                         )
                     }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.Star, contentDescription = null) },
+                    label = { Text("Lernen") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
@@ -230,7 +260,9 @@ fun MertenKnxScreen(
                 onTestTunnel = { vm.runTunnelHandshakeTest(it) },
                 onOpenBusMonitor = { device ->
                     selectedTab = 1
-                    vm.startBusMonitor(device)
+                    if (learning.active && learning.gateway?.id != device.id) {
+                        scope.launch { snackbarHostState.showSnackbar("Bitte die laufende Sitzung zuerst beenden.") }
+                    } else vm.startBusMonitor(device)
                 },
                 onCopyReport = { device ->
                     val report = KnxInventoryRepository.formatExportReport(device, uiState.lanSnapshot)
@@ -258,6 +290,13 @@ fun MertenKnxScreen(
                     selectedTab = 0
                     vm.startAutomaticScan()
                 }
+            )
+
+            3 -> LearningScreen(
+                modifier = Modifier.padding(innerPadding),
+                devices = uiState.devices,
+                state = learning,
+                actions = vm.bus
             )
 
             2 -> OtaAndCloudTabContent(
@@ -999,6 +1038,7 @@ private fun BusMonitorTabContent(
                             val isSelected = uiState.selectedMonitorDevice?.id == dev.id
                             AssistChip(
                                 onClick = { onSelectDevice(dev) },
+                                enabled = !uiState.isBusMonitorRunning,
                                 label = {
                                     Text(
                                         "${dev.friendlyName} (${dev.ipAddress})",

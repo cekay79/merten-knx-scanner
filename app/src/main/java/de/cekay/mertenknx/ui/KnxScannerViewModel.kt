@@ -4,7 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.cekay.mertenknx.BuildConfig
-import de.cekay.mertenknx.knx.BusMonitorEvent
+import de.cekay.mertenknx.MertenKnxApp
+import de.cekay.mertenknx.learning.SessionMode
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
 import de.cekay.mertenknx.knx.KnxDiagnosticClient
@@ -25,8 +26,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -71,7 +70,7 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
     val uiState: StateFlow<KnxScannerUiState> = _uiState.asStateFlow()
 
     private var scanJob: Job? = null
-    private var monitorJob: Job? = null
+    val bus = (application as MertenKnxApp).bus
 
     init {
         refreshLanInfo()
@@ -86,7 +85,26 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
         }
-        startAutomaticScan()
+        if (bus.state.value.gateway == null) cached.firstOrNull()?.let(bus::select)
+        viewModelScope.launch {
+            bus.state.collect { state ->
+                _uiState.update { it.copy(
+                    selectedMonitorDevice = state.gateway,
+                    isBusMonitorRunning = state.active,
+                    busMonitorStatus = state.error ?: state.status
+                ) }
+            }
+        }
+        viewModelScope.launch {
+            bus.telegrams.collect { list -> _uiState.update { it.copy(telegrams = list) } }
+        }
+        if (!bus.state.value.active) startAutomaticScan()
+    }
+
+    private fun syncSelection() {
+        val devices = _uiState.value.devices
+        val selected = devices.find { it.id == bus.state.value.gateway?.id } ?: devices.firstOrNull()
+        selected?.let(bus::select)
     }
 
     fun refreshLanInfo() {
@@ -162,13 +180,8 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
                 RemoteDebugLogger.log(LogLevel.ERROR, "Discovery", note)
                 _uiState.update { it.copy(scanPhaseLabel = note) }
             } finally {
-                _uiState.update { st ->
-                    st.copy(
-                        isScanning = false,
-                        selectedMonitorDevice = if (st.isBusMonitorRunning) st.selectedMonitorDevice
-                        else st.devices.find { it.id == st.selectedMonitorDevice?.id } ?: st.devices.firstOrNull()
-                    )
-                }
+                _uiState.update { it.copy(isScanning = false) }
+                syncSelection()
             }
         }
     }
@@ -207,66 +220,17 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun selectMonitorDevice(device: DiscoveredKnxDevice) {
-        val wasRunning = _uiState.value.isBusMonitorRunning
-        stopBusMonitor()
-        _uiState.update { it.copy(selectedMonitorDevice = device) }
-        if (wasRunning) {
-            startBusMonitor(device)
-        }
+    fun selectMonitorDevice(device: DiscoveredKnxDevice) = bus.select(device)
+
+    fun startBusMonitor(target: DiscoveredKnxDevice? = null) {
+        if (bus.state.value.active) return
+        if (target != null) bus.select(target) else syncSelection()
+        bus.start(SessionMode.LIVE)
     }
 
-    fun startBusMonitor(target: DiscoveredKnxDevice? = _uiState.value.selectedMonitorDevice) {
-        val device = target ?: _uiState.value.devices.firstOrNull() ?: return
-        stopBusMonitor()
-        _uiState.update {
-            it.copy(
-                selectedMonitorDevice = device,
-                isBusMonitorRunning = true,
-                busMonitorStatus = "Starte Read-Only KNX Bus-Monitor für ${device.friendlyName}..."
-            )
-        }
-        monitorJob = viewModelScope.launch {
-            KnxDiagnosticClient.observeReadOnlyBusMonitor(getApplication(), device)
-                .catch { failure ->
-                    emit(BusMonitorEvent.StatusChanged("Monitor fehlgeschlagen (${failure.javaClass.simpleName}).", false))
-                }
-                .onCompletion { cause ->
-                    if (cause == null) _uiState.update { it.copy(isBusMonitorRunning = false) }
-                }
-                .collect { event ->
-                    when (event) {
-                        is BusMonitorEvent.StatusChanged -> {
-                            _uiState.update { st ->
-                                st.copy(busMonitorStatus = event.statusText)
-                            }
-                        }
-                        is BusMonitorEvent.TelegramReceived -> {
-                            _uiState.update { st ->
-                                st.copy(
-                                    telegrams = (listOf(event.telegram) + st.telegrams).take(120)
-                                )
-                            }
-                        }
-                    }
-                }
-        }
-    }
+    fun stopBusMonitor() = bus.stop()
 
-    fun stopBusMonitor() {
-        monitorJob?.cancel()
-        monitorJob = null
-        _uiState.update {
-            it.copy(
-                isBusMonitorRunning = false,
-                busMonitorStatus = "Bus-Monitor gestoppt (Tunnel sauber getrennt)"
-            )
-        }
-    }
-
-    fun clearTelegrams() {
-        _uiState.update { it.copy(telegrams = emptyList()) }
-    }
+    fun clearTelegrams() = bus.clearTelegrams()
 
     fun syncCloudInventoryAfterSignIn() {
         viewModelScope.launch {
@@ -283,6 +247,7 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
                             selectedMonitorDevice = cloud.firstOrNull()
                         )
                     }
+                    syncSelection()
                 }
             }
         }
@@ -410,10 +375,5 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
             }
             is InstallAttemptResult.NeedsInstallPermission -> Unit
         }
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        stopBusMonitor()
     }
 }

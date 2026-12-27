@@ -239,7 +239,7 @@ class KnxProtocolAndMertenTest {
         assertEquals("1.1.14", tg1!!.sourceAddress)
         assertEquals("1/2/10", tg1.destinationAddress)
         assertEquals("GroupWrite", tg1.apciType)
-        assertEquals("EIN (1)", tg1.decodedValue)
+        assertEquals("1 (evtl. EIN)", tg1.decodedValue)
 
         // 2. DPT 9.001 Temperature 21.50 °C (0x0C, 0x33 -> E=1, M=1075 -> 0.01*1075*2 = 21.50)
         val tempC = KnxProtocolParser.decodeKnxFloat16(0x0C, 0x33)

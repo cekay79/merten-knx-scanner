@@ -199,7 +199,7 @@ object KnxInventoryRepository {
         }
     }
 
-    private fun deviceToJson(d: DiscoveredKnxDevice): JSONObject {
+    internal fun deviceToJson(d: DiscoveredKnxDevice): JSONObject {
         return JSONObject().apply {
             put("id", d.id)
             put("ipAddress", d.ipAddress)
@@ -221,16 +221,18 @@ object KnxInventoryRepository {
             put("supportsTunnelling", d.supportsTunnelling)
             put("supportsRouting", d.supportsRouting)
             put("supportsKnxSecure", d.supportsKnxSecure)
+            put("tunnelSecure", d.serviceFamilies.any { it.familyId == 4 && it.requiresSecurity })
+            put("routingSecure", d.serviceFamilies.any { it.familyId == 5 && it.requiresSecurity })
         }
     }
 
-    private fun jsonToDevice(o: JSONObject): DiscoveredKnxDevice {
+    internal fun jsonToDevice(o: JSONObject): DiscoveredKnxDevice {
         val tier = runCatching { MertenMatchTier.valueOf(o.optString("matchTier")) }
             .getOrDefault(MertenMatchTier.STANDARD_KNX_GATEWAY)
         val families = buildList {
             add(KnxServiceFamilyInfo(0x02, "Core", 1))
-            if (o.optBoolean("supportsTunnelling", true)) add(KnxServiceFamilyInfo(0x04, "Tunneling", 1))
-            if (o.optBoolean("supportsRouting", false)) add(KnxServiceFamilyInfo(0x05, "Routing", 1))
+            if (o.optBoolean("supportsTunnelling", true)) add(KnxServiceFamilyInfo(0x04, "Tunneling", 1, o.optBoolean("tunnelSecure")))
+            if (o.optBoolean("supportsRouting", false)) add(KnxServiceFamilyInfo(0x05, "Routing", 1, o.optBoolean("routingSecure")))
             if (o.optBoolean("supportsKnxSecure", false)) add(KnxServiceFamilyInfo(0x09, "KNX IP Secure", 1, true))
         }
         return DiscoveredKnxDevice(

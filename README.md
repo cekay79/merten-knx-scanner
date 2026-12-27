@@ -10,6 +10,19 @@ Android-App für die lokale Suche und Diagnose von KNX/IP-Schnittstellen, insbes
 4. Eine bekannte private Geräteadresse kann unter **+ KNX-IP** zusätzlich geprüft werden. **Heimrouter** bezeichnet den Router des Heimnetzes. Die App richtet keine Routen ein und ändert keine Adressen.
 5. Mit **Tunnel-Test** lässt sich die direkte Erreichbarkeit gesondert prüfen. Bei fehlendem Rückweg die Netzkonfiguration prüfen lassen. Eine Antwort über die Gruppe allein beweist keine nutzbare Tunnelverbindung.
 
+## Lernen und Hintergrundbetrieb ab 1.2
+
+In **Lernen** eine Schnittstelle wählen. Die App verbindet sich nach einem bewussten Start per KNXnet/IP-Tunnel oder lauscht auf Routing-Telegramme des gewählten Gateways. Der Live-Bus teilt die Sitzung. Der Scanner sendet keine Gruppenwerte. Für den Tunnel sind Verbindungsverwaltung, Bestätigungen und Lebenszeichen erforderlich.
+
+- **24 h mithören** sammelt pro Gateway die bis zu 512 zuletzt aktiven Gruppenadressen aus Schreib- und Antworttelegrammen. Die App zeigt letzte Werte, Quelle, Häufigkeit und Änderungen. Wiederholte Sitzungen ergänzen die Beobachtungen. Eine Adresse unter „Zuordnen“ mit Raum, Name und Funktion versehen.
+- **Geführt lernen** verbindet den Bus für 10 Minuten. Unter „Taster vorbereiten“ z. B. Wohnzimmer, Deckenlicht und Licht schalten eintragen. Mit „30 s starten“ die Messung beginnen und nur den gewählten Taster betätigen. Nach Ablauf oder „Jetzt auswerten“ die vorgeschlagenen Adressen prüfen. Gezielte Messungen funktionieren auch während des passiven Lernens. Änderungen und Schreibtelegramme erhöhen den Rang. Der Rang ist keine Wahrscheinlichkeit.
+- Ein oder aus, Fahrt und Stopp können gleich aussehen. Eine Temperatur kann Ist- oder Sollwert sein. Schaltbefehl und Rückmeldung können zu verschiedenen Adressen gehören. Bei Unsicherheit einzeln wiederholen. Die Funktion bleibt eine Vermutung, bis sie manuell bestätigt wird. Stille Teilnehmer sind auf diesem Weg unsichtbar.
+- Die Zuordnungen und Zusammenfassungen werden lokal im privaten, von System-Backups ausgenommenen Speicher des Geräts gesichert. Änderungen an Zuordnungen werden sofort zum Speichern übergeben, Beobachtungen etwa alle 10 Sekunden und beim Beenden. Rohtelegramme bleiben im Arbeitsspeicher (bis zu 120 im Live-Bus). Das Löschen der Beobachtungen lässt Zuordnungen bestehen.
+
+**Hintergrundaufnahme.** Den Start bei geöffneter App auslösen und Benachrichtigungen zulassen, damit die Stopp-Aktion sichtbar ist. Die Sitzung läuft in einem Vordergrunddienst für verbundene Geräte weiter, auch beim Wechsel der App und bei ausgeschaltetem Display. „Beenden“ in der Benachrichtigung oder „Sitzung beenden“ in der App gibt die Verbindung frei. Der Live-Bus ist ebenfalls auf 24 Stunden begrenzt. Der Dienst versucht nach Verbindungsverlust eine Wiederverbindung mit wachsendem Abstand. Eine unterbrochene geführte Messung bitte wiederholen.
+
+Für lange Aufnahmen das Telefon im Heim-WLAN lassen und am besten laden. Der Dienst hält die CPU während der Sitzung wach. Androids Tiefschlaf, Energiesparregeln, ein Netzwechsel oder ein Prozessabbruch können Lücken verursachen. Akku-Einstellungen bei Bedarf prüfen. Nach erzwungenem Stopp oder Neustart des Telefons manuell neu starten.
+
 ## Diagnose lesen
 
 | Anzeige | Bedeutung |
@@ -43,7 +56,7 @@ Die App verwendet Kotlin, Jetpack Compose, JDK 17 und Android SDK 35. Für einen
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Der Workflow **Android checks** erstellt ausschließlich für den Build auf dem Runner eine Firebase-Platzhalterdatei. Er führt JVM-Tests mit synthetischen Telegrammen aus und kompiliert die Debug-App. Er veröffentlicht keine APK, verwendet keine privaten Signaturschlüssel und verändert den Branch `ota` nicht.
+Der Workflow **Android checks** erstellt ausschließlich für den Build auf dem Runner eine Firebase-Platzhalterdatei. Er führt JVM-Tests aus, kompiliert die Debug-App und prüft auf einem isolierten Android-15-Emulator den echten Dienst mit synthetischer Telegrammquelle bei App-Wechsel und ausgeschaltetem Display. Er veröffentlicht keine APK, verwendet keine privaten Signaturschlüssel und verändert den Branch `ota` nicht.
 
 ### Prüfung mit echter Hardware
 
