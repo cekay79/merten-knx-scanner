@@ -67,8 +67,9 @@ class BusController(private val app: Application) : LearningActions {
         val current = state.value
         val gateway = current.gateway ?: return
         if (current.loading || fileFailed) return
-        if (previous?.groups === current.groups && previous?.assignments === current.assignments) return
-        val next = Inventory(current.groups, current.assignments)
+        if (previous?.groups === current.groups && previous?.assignments === current.assignments &&
+            previous?.permissions === current.permissions) return
+        val next = Inventory(current.groups, current.assignments, current.permissions)
         previous = next
         val version = generation
         scope.launch {

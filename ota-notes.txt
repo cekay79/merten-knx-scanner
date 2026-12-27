@@ -1,1 +1,1 @@
-Neu unter „Lernen“ – 24 Stunden passiv mithören oder Gruppenadressen gezielt mit einem Taster zuordnen. Live-Bus und Lernmodi laufen auch bei ausgeschaltetem Display im Vordergrunddienst. Lokale Zuordnungen, automatische Wiederverbindung und Stopp über die Benachrichtigung.
+Neu im Tab „Bedienen“ – Licht, Dimmer, Rollläden und absolute Temperatur-Sollwerte nach Räumen steuern. Vorhandene Zuordnungen bleiben zunächst gesperrt. Prüfe jede Befehlsadresse vor der Freigabe. Lernen und Live-Bus bleiben lesend.

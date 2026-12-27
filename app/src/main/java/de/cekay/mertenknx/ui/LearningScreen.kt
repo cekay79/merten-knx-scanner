@@ -257,7 +257,7 @@ fun LearningScreen(
     if (clearing) {
         ConfirmRemoval(
             "Beobachtungen löschen?",
-            "Alle Beobachtungen und die letzte Auswertung dieser Schnittstelle werden gelöscht. Deine Zuordnungen bleiben erhalten.",
+            "Alle Beobachtungen und die letzte Auswertung dieser Schnittstelle werden gelöscht. Deine Zuordnungen bleiben erhalten. Die Freigaben zur Bedienung werden zurückgesetzt.",
             onDismiss = { clearing = false }, onConfirm = actions::clearObservations
         )
     }
@@ -358,7 +358,7 @@ private fun AssignmentEditor(
                 when {
                     !enabled -> Text("Bitte starte eine neue Sitzung.", color = MaterialTheme.colorScheme.error)
                     capture -> Text("Nach dem Start hast du 30 Sekunden. Betätige nur diesen Taster.")
-                    replace -> Text("Ersetzt „${existing?.description()}“.", color = MaterialTheme.colorScheme.tertiary)
+                    replace -> Text("Ersetzt „${existing?.description()}“ und hebt die Freigabe zur Bedienung auf.", color = MaterialTheme.colorScheme.tertiary)
                     else -> Hint("Die Zuordnung wird nur auf diesem Gerät gespeichert.")
                 }
             }

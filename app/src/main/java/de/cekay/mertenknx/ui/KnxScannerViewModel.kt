@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.cekay.mertenknx.BuildConfig
 import de.cekay.mertenknx.MertenKnxApp
+import de.cekay.mertenknx.control.RoomController
 import de.cekay.mertenknx.learning.SessionMode
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
@@ -71,6 +72,9 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
 
     private var scanJob: Job? = null
     val bus = (application as MertenKnxApp).bus
+    internal val controls = RoomController(bus, viewModelScope) { device, link ->
+        KnxDiagnosticClient.observeControlBus(application, device, link)
+    }
 
     init {
         refreshLanInfo()
