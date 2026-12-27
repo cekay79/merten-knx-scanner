@@ -53,3 +53,9 @@ Der Workflow **Android checks** erstellt ausschließlich für den Build auf dem 
 - Die Suche abbrechen und neu starten. Auch nach dem Neustart muss der Beitritt zur Multicastgruppe möglich sein.
 
 Weitere Informationen bieten die [Merten-Applikationsbeschreibung](https://www.merten.de/fileadmin/import/files/merten/knx_applikationsbeschreibung/MEG6500-0113_SW_2013_14_DE.pdf) und die [InSideControl-Produktseite](https://www.merten.de/produkt/mtn6500-0113-insidecontrol-gateway.html).
+
+## Signiertes OTA-Update
+
+Für die Veröffentlichung auf dem bestehenden Branch `ota` verwendet GitHub Actions die Repository-Secrets `ANDROID_KEYSTORE_BASE64` (bisherige `keystore/cekay-dev.jks`) und `GOOGLE_SERVICES_JSON_BASE64` (passende `app/google-services.json`). Beide Dateien jeweils als Base64 kodieren. Abweichende Signiereinstellungen können als `CEKAY_KEYSTORE_PASSWORD`, `CEKAY_KEY_ALIAS` und `CEKAY_KEY_PASSWORD` hinterlegt werden. Private Dateien und Passwörter gehören ausschließlich in die lokale Buildumgebung oder die Actions-Secrets.
+
+Für ein Update `versionCode` erhöhen, `versionName` und `ota-notes.txt` aktualisieren. **Publish signed OTA** auf `main` manuell starten oder beim Push der Gradle-Änderung auf `main` das Kennzeichen `[ota]` in die Commit-Nachricht aufnehmen. Nach erfolgreichen Tests und Release-Build prüft der Publisher mit Android Build Tools die Paket-ID, die Version und das Signaturzertifikat beider APKs. APK und Manifest erscheinen gemeinsam in einem Folgecommit auf `ota`. Bei fehlenden Secrets oder abweichender Signatur bleibt der Kanal unverändert.

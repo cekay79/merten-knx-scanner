@@ -13,8 +13,8 @@ android {
         applicationId = "de.cekay.mertenknx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         buildConfigField("String", "GITHUB_REPO", "\"cekay79/merten-knx-scanner\"")
         buildConfigField("String", "OTA_RELEASE_TAG", "\"ota\"")

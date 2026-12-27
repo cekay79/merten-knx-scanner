@@ -1,0 +1,1 @@
+Verbesserte Suche nach InSideControl-Gateways mit alter IP im selben LAN. Neue Hinweise zu fremden Subnetzen, KNX-Antworten und WLAN-Problemen.
