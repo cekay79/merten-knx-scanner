@@ -121,7 +121,7 @@ fun MertenKnxScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 vm.refreshLanInfo()
-                vm.resumePendingOtaInstallIfPermitted()
+                if (BuildConfig.BUILD_TYPE != "preview") vm.resumePendingOtaInstallIfPermitted()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -144,7 +144,7 @@ fun MertenKnxScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Merten KNX Scanner",
+                            text = if (BuildConfig.BUILD_TYPE == "preview") "Merten KNX Test" else "Merten KNX Scanner",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -214,8 +214,8 @@ fun MertenKnxScreen(
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Cloud & OTA") },
-                    label = { Text("OTA & Cloud") }
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    label = { Text(if (BuildConfig.BUILD_TYPE == "preview") "Diagnose" else "OTA & Cloud") }
                 )
             }
         }
@@ -1155,8 +1155,12 @@ private fun OtaAndCloudTabContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (BuildConfig.BUILD_TYPE == "preview") item {
+            Text("Lokaler Test · v${BuildConfig.VERSION_NAME} · Cloud und OTA deaktiviert")
+        }
+
         // 1. 1-Tap OTA Update Card
-        item {
+        if (BuildConfig.BUILD_TYPE != "preview") item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp)
@@ -1222,7 +1226,7 @@ private fun OtaAndCloudTabContent(
         }
 
         // 2. Optional Google Sign-In & Cloud Backup Card
-        item {
+        if (BuildConfig.BUILD_TYPE != "preview") item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp)

@@ -7,7 +7,7 @@ import de.cekay.mertenknx.logging.RemoteDebugLogger
 class MertenKnxApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        FirebaseApp.initializeApp(this)
+        if (BuildConfig.BUILD_TYPE != "preview") FirebaseApp.initializeApp(this)
         RemoteDebugLogger.init(this)
     }
 }

@@ -95,6 +95,7 @@ object RemoteDebugLogger {
             message = "Merten KNX Scanner gestartet: Build #${BuildConfig.VERSION_CODE} (v${BuildConfig.VERSION_NAME}) auf ${deviceModelString()} (API ${Build.VERSION.SDK_INT})"
         )
 
+        if (BuildConfig.BUILD_TYPE == "preview") return
         FirebaseAuth.getInstance().addAuthStateListener { auth ->
             val user = auth.currentUser
             _currentUser.value = user
@@ -179,6 +180,7 @@ object RemoteDebugLogger {
             (listOf(entry) + current).take(MAX_LOCAL_LOGS)
         }
 
+        if (BuildConfig.BUILD_TYPE == "preview") return
         val user = FirebaseAuth.getInstance().currentUser
         if (user != null) {
             scope.launch {
@@ -278,6 +280,7 @@ object RemoteDebugLogger {
 
     suspend fun clearCloudAndLocalLogs() {
         _logs.value = emptyList()
+        if (BuildConfig.BUILD_TYPE == "preview") return
         val user = FirebaseAuth.getInstance().currentUser ?: return
         try {
             val snap = firestoreDb()

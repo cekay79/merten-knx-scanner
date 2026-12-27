@@ -2,7 +2,13 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.google.services)
+}
+
+val previewOnly = providers.gradleProperty("knxPreview").orNull == "true"
+if (!previewOnly) apply(plugin = "com.google.gms.google-services")
+
+if (previewOnly) {
+    androidComponents.beforeVariants { it.enable = it.buildType == "preview" }
 }
 
 android {
@@ -50,6 +56,15 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        if (previewOnly) {
+            create("preview") {
+                initWith(getByName("release"))
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-test"
+                matchingFallbacks += "release"
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 

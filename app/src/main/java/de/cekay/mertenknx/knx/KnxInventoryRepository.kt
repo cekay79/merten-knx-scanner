@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Query
+import de.cekay.mertenknx.BuildConfig
 import de.cekay.mertenknx.logging.LogLevel
 import de.cekay.mertenknx.logging.RemoteDebugLogger
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,7 @@ object KnxInventoryRepository {
     }
 
     suspend fun syncDevicesToCloudIfSignedIn(devices: List<DiscoveredKnxDevice>) = withContext(Dispatchers.IO) {
+        if (BuildConfig.BUILD_TYPE == "preview") return@withContext
         val user = FirebaseAuth.getInstance().currentUser ?: return@withContext
         if (devices.isEmpty()) return@withContext
         val db = RemoteDebugLogger.firestoreDb()
@@ -85,6 +87,7 @@ object KnxInventoryRepository {
     }
 
     suspend fun fetchCloudDevicesIfSignedIn(): List<DiscoveredKnxDevice> = withContext(Dispatchers.IO) {
+        if (BuildConfig.BUILD_TYPE == "preview") return@withContext emptyList()
         val user = FirebaseAuth.getInstance().currentUser ?: return@withContext emptyList()
         return@withContext try {
             val snap = RemoteDebugLogger.firestoreDb()

@@ -1,0 +1,39 @@
+name: InSideControl test APK
+on:
+  push:
+    branches: [test/insidecontrol-1.1.0]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test and build local-only preview
+        run: bash gradlew --no-daemon -PknxPreview=true :app:testPreviewUnitTest :app:assemblePreview
+      - name: Verify the test app can coexist with the original
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          apk=merten-knx-test-1.1.0.apk
+          cp app/build/outputs/apk/preview/app-preview.apk "$apk"
+          apksigner verify --print-certs "$apk"
+          aapt dump badging "$apk" > badging.txt
+          grep -F "package: name='de.cekay.mertenknx.preview' versionCode='2' versionName='1.1.0-test'" badging.txt
+          grep -F "application-label:'Merten KNX Test'" badging.txt
+          if grep -Eq 'application-debuggable|REQUEST_INSTALL_PACKAGES' badging.txt; then exit 1; fi
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: merten-knx-test-1.1.0.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
