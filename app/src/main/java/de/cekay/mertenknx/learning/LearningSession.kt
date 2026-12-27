@@ -73,6 +73,8 @@ internal class LearningSession {
 
     fun begin(mode: SessionMode, deadline: Long, now: Long) {
         check(data.gateway != null && !data.active)
+        // The last result stays available after Stop, but belongs to the previous session.
+        clearCapture()
         until = deadline
         data = data.copy(active = true, mode = mode, connected = false,
             status = "Verbinde mit KNX-Gateway …", remainingSeconds = left(until, now), error = null)

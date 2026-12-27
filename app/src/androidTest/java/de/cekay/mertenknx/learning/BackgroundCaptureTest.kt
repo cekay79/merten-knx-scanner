@@ -98,6 +98,7 @@ class BackgroundCaptureTest {
                 await("load inventory") { !bus.state.value.loading }
                 scenario.onActivity { bus.start(SessionMode.PASSIVE) }
                 await("startForeground") { notification() != null && count() > 0 }
+                scenario.onActivity { bus.capture("Zimmer", "Licht", FunctionType.LIGHT) }
                 shell("input keyevent KEYCODE_HOME")
                 await("HOME") { scenario.state == Lifecycle.State.CREATED }
                 verifyReception("background")
@@ -109,6 +110,8 @@ class BackgroundCaptureTest {
                 await("wake") { power.isInteractive }
                 shell("wm dismiss-keyguard")
                 verifyReception("awake")
+                instrumentation.runOnMainSync { bus.finishCapture() }
+                assertEquals("1/2/3", bus.state.value.candidates.single().stats.address)
                 val stop = requireNotNull(notification()?.actions?.singleOrNull()?.actionIntent)
                 stop.send()
                 await("notification stop") { !bus.state.value.active && notification() == null }

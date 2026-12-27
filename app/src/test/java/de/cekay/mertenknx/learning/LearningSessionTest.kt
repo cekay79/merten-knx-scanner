@@ -145,6 +145,23 @@ class LearningSessionTest {
     }
 
     @Test
+    fun newSessionKeepsInventoryButClearsPreviousReview() {
+        val session = session(SessionMode.GUIDED)
+        session.record(1_000)
+        session.accept(event, 1_500)
+        session.end("Gestoppt")
+        assertEquals(1, session.state.value.candidates.size)
+        session.save(lamp)
+        session.begin(SessionMode.PASSIVE, deadline = 86_402_000L, now = 2_000)
+        val state = session.state.value
+        assertTrue(state.candidates.isEmpty())
+        assertNull(state.draft)
+        assertEquals(0, state.captureSeconds)
+        assertEquals(listOf(lamp), state.assignments)
+        assertEquals(lamp.address, state.groups.single().address)
+    }
+
+    @Test
     fun `active gateway is locked and a different gateway has no previous observations`() {
         val session = session(SessionMode.GUIDED)
         val other = gateway.copy(id = "second", ipAddress = "192.168.1.11")
