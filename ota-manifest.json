@@ -1,0 +1,10 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "title": "Build #1 (v1.0.0)",
+  "notes": "Build #1 (v1.0.0): Automatische 4-Stufen Merten KNX Netzwerk-Erkennung, Tunnel-Test & Read-Only Live-Bus-Monitor",
+  "apkFileName": "merten-knx-scanner.apk",
+  "apkSizeBytes": 2601889,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk",
+  "publishedAt": "2026-12-27T11:56:13Z"
+}
