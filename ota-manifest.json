@@ -1,10 +1,10 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "title": "Build #2 (v1.1.0)",
-  "notes": "Verbesserte Suche nach InSideControl-Gateways mit alter IP im selben LAN. Neue Hinweise zu fremden Subnetzen, KNX-Antworten und WLAN-Problemen.",
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "title": "Build #3 (v1.2.0)",
+  "notes": "Neu unter „Lernen“ – 24 Stunden passiv mithören oder Gruppenadressen gezielt mit einem Taster zuordnen. Live-Bus und Lernmodi laufen auch bei ausgeschaltetem Display im Vordergrunddienst. Lokale Zuordnungen, automatische Wiederverbindung und Stopp über die Benachrichtigung.",
   "apkFileName": "merten-knx-scanner.apk",
-  "apkSizeBytes": 2618269,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=2",
-  "publishedAt": "2026-12-27T18:48:03Z"
+  "apkSizeBytes": 2687933,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=3",
+  "publishedAt": "2026-12-27T20:15:26Z"
 }
