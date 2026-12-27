@@ -103,7 +103,7 @@ fun ControlScreen(
     }
 
     val pending = reviewing
-    if (pending != null) {
+    if (pending != null && !state.blocked && !state.loading) {
         val item = state.items.singleOrNull { it.assignment == pending }
         if (item != null) {
             ApprovalDialog(item, state.gateway?.ipAddress.orEmpty(), onDismiss = { reviewing = null }) { kind ->
@@ -196,7 +196,7 @@ private fun ControlCard(
                         if (item.approved != null || item.options.isNotEmpty()) {
                             TextButton(
                                 onClick = { onReview(assignment) },
-                                enabled = !state.loading && state.busyAddress == null,
+                                enabled = !state.blocked && !state.loading && state.busyAddress == null,
                                 modifier = Modifier.testTag("control.approve.${assignment.address}")
                             ) { Text(if (item.approved == null) "Freigeben" else "Freigabe ändern") }
                         }
@@ -353,6 +353,9 @@ private fun ApprovalDialog(item: ControlItem, ip: String, onDismiss: () -> Unit,
                 if (selected == ControlKind.MOVE || selected == ControlKind.POSITION) {
                     Text("Stopp braucht eine eigene freigegebene Adresse. Halte den Wandtaster zum Anhalten bereit.",
                         color = MaterialTheme.colorScheme.tertiary)
+                }
+                if (selected == ControlKind.SETPOINT) {
+                    Text("Nur für absolute Solltemperaturen. Prüfe am Wandregler, ob die Adresse dem gewählten Sollwert folgt. Istwerte und relative Verschiebungen sind ungeeignet.")
                 }
                 if (selected == ControlKind.STOP) {
                     Text("Im Stillstand kann der Befehl einen kurzen Schritt auslösen.")

@@ -57,7 +57,7 @@ class BusController(private val app: Application) : LearningActions {
                 if (version == generation) {
                     fileFailed = true
                     session.loaded(Inventory())
-                    session.error("Lokale Lerndaten nicht lesbar. Änderungen bleiben nur im Speicher.")
+                    session.storageError("Lokale Lerndaten nicht lesbar. Änderungen bleiben nur im Speicher.")
                 }
             }
         }
@@ -77,12 +77,13 @@ class BusController(private val app: Application) : LearningActions {
                 disk.withLock {
                     withContext(Dispatchers.IO) { InventoryFile(app.noBackupFilesDir, gateway.id).write(next) }
                 }
+                if (version == generation && previous === next) session.storageError(null)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 if (version == generation) {
                     if (previous === next) previous = null
-                    session.error("Lokale Lerndaten konnten nicht gespeichert werden.")
+                    session.storageError("Änderungen nicht gespeichert. Nach einem Neustart können alte Freigaben wieder gelten.")
                 }
             }
         }

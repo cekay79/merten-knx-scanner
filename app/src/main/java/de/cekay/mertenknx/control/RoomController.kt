@@ -53,7 +53,8 @@ internal class RoomController(
             loading = data.loading,
             status = if (data.active) "Eine Lesesitzung ist aktiv." else session.status,
             busyAddress = session.busy,
-            message = session.feedback ?: data.error,
+            message = listOfNotNull(data.storageError, session.feedback ?: data.error)
+                .joinToString("\n").ifBlank { null },
             items = ControlPolicy.items(data)
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(), ControlState(loading = true))

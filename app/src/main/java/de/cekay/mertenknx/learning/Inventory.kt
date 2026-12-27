@@ -2,6 +2,7 @@ package de.cekay.mertenknx.learning
 
 import android.util.AtomicFile
 import de.cekay.mertenknx.control.ControlKind
+import de.cekay.mertenknx.control.ControlPolicy
 import de.cekay.mertenknx.control.Permission
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,7 +48,17 @@ internal data class Inventory(
                 Assignment(item.getString("address"), item.getString("room"), item.getString("name"),
                     FunctionType.valueOf(item.getString("type")))
             }
-            return Inventory(groups, assigned, permissions)
+            // A damaged record must never reactivate a grant when the address reappears.
+            // Discard ambiguous rows as well, so each UI key still identifies one mapping.
+            val byAddress = groups.groupBy { it.address }.mapNotNull { it.value.singleOrNull() }
+                .associateBy { it.address }
+            val unique = assigned.groupBy { it.address }.mapNotNull { it.value.singleOrNull() }
+            val valid = unique.mapNotNull { item ->
+                val grant = permissions[item.address] ?: return@mapNotNull null
+                if (ControlPolicy.compatible(item, byAddress[item.address]) != grant.kind) return@mapNotNull null
+                item.address to grant
+            }.toMap()
+            return Inventory(byAddress.values.toList(), unique, valid)
         }
     }
 }
@@ -74,5 +85,7 @@ internal class InventoryFile(root: File, id: String) {
             file.failWrite(out)
             throw e
         }
+        // AtomicFile can log a failed rename without throwing. Check the committed data.
+        check(content.contentEquals(file.readFully()))
     }
 }

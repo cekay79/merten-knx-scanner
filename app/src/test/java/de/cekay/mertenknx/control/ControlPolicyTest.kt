@@ -170,6 +170,20 @@ class ControlPolicyTest {
     }
 
     @Test
+    fun `missing damaged or ambiguous observations never restore a grant after a new write`() {
+        val saved = approved().persisted()
+        for (history in listOf(emptyList(), listOf(binary.copy(writes = 0)),
+            listOf(binary.copy(count = 0)), listOf(binary, binary), listOf(temperature))) {
+            val restored = session(Inventory.decode(saved.copy(groups = history).encode()))
+            assertTrue(restored.state.value.permissions.isEmpty())
+            restored.observeMapped(event)
+            assertNull(item(restored.state.value).approved)
+        }
+        val duplicate = saved.copy(assignments = listOf(lamp, lamp.copy(name = "Flur")))
+        assertTrue(Inventory.decode(duplicate.encode()).permissions.isEmpty())
+    }
+
+    @Test
     fun `unknown command kinds and missing gateway keys do not grant permission`() {
         val persisted = approved().persisted()
         for (field in listOf("controlKind", "controlGateway")) {

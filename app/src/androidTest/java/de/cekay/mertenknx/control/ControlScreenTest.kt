@@ -23,15 +23,16 @@ import org.junit.runner.RunWith
 class ControlScreenTest {
     @get:Rule val ui = createComposeRule()
 
+    private val gateway = DiscoveredKnxDevice(
+        id = "test", ipAddress = "192.168.10.2", friendlyName = "Test",
+        individualAddress = "1.1.0", topologyRole = "", knxMedium = "",
+        serialNumberHex = "", knxManufacturerCode = null, macAddress = "", multicastAddress = "",
+        projectInstallationId = 0, programmingModeActive = false, vendorName = "", detectedModelHint = "",
+        matchTier = MertenMatchTier.STANDARD_KNX_GATEWAY
+    )
+
     @Test
     fun onlyExplicitTapOnConnectedApprovedLightSends() {
-        val gateway = DiscoveredKnxDevice(
-            id = "test", ipAddress = "192.168.10.2", friendlyName = "Test",
-            individualAddress = "1.1.0", topologyRole = "", knxMedium = "",
-            serialNumberHex = "", knxManufacturerCode = null, macAddress = "", multicastAddress = "",
-            projectInstallationId = 0, programmingModeActive = false, vendorName = "", detectedModelHint = "",
-            matchTier = MertenMatchTier.STANDARD_KNX_GATEWAY
-        )
         val address = "1/2/3"
         val light = ControlItem(
             Assignment(address, "Küche", "Decke", FunctionType.LIGHT),
@@ -85,6 +86,50 @@ class ControlScreenTest {
         ui.runOnIdle {
             assertNull(state.items.single().approved)
             assertEquals(listOf(address to 1), sends)
+        }
+    }
+
+    @Test
+    fun thermostatNeedsExplicitSubmitAndBlindStopUsesItsOwnAddress() {
+        fun item(address: String, type: FunctionType, kind: ControlKind, value: Int) = ControlItem(
+            Assignment(address, "Küche", if (type == FunctionType.SETPOINT) "Heizung" else "Fenster", type),
+            listOf(kind), kind, null, null, null, value, "fixture"
+        )
+        val target = item("1/1/1", FunctionType.SETPOINT, ControlKind.SETPOINT, 210)
+        val move = item("1/2/1", FunctionType.SHUTTER, ControlKind.MOVE, 0)
+        val stop = item("1/2/2", FunctionType.STOP, ControlKind.STOP, 0)
+        var state by mutableStateOf(ControlState(gateway = gateway, active = true, connected = true,
+            items = listOf(target)))
+        val sends = mutableListOf<Pair<String, Int>>()
+        val fake = object : ControlActions {
+            override fun select(device: DiscoveredKnxDevice) { error("Unexpected select") }
+            override fun connect() { error("Unexpected connect") }
+            override fun disconnect() { error("Unexpected disconnect") }
+            override fun approve(item: ControlItem, kind: ControlKind?) { error("Unexpected approval") }
+            override fun send(item: ControlItem, value: Int) {
+                sends += item.assignment.address to value
+            }
+        }
+        ui.setContent { MaterialTheme { ControlScreen(Modifier, listOf(gateway), state, fake) {} } }
+        fun tap(tag: String) = ui.onNodeWithTag("control.$tag").performScrollTo().performClick()
+        ui.onNodeWithTag("control.send.1/1/1").assertIsNotEnabled()
+        tap("plus.1/1/1")
+        ui.runOnIdle {
+            assertEquals(0, sends.size)
+            state = state.copy(items = listOf(target.copy(current = 220)))
+        }
+        ui.onNodeWithText("21,5 °C senden").assertExists()
+        tap("send.1/1/1")
+        ui.onNodeWithTag("control.send.1/1/1").assertIsNotEnabled()
+        ui.runOnIdle {
+            assertEquals(listOf("1/1/1" to 215), sends)
+            state = state.copy(items = listOf(move, stop))
+        }
+        tap("down.1/2/1")
+        tap("stop.1/2/2")
+        tap("up.1/2/1")
+        ui.runOnIdle {
+            assertEquals(listOf("1/1/1" to 215, "1/2/1" to 1, "1/2/2" to 0, "1/2/1" to 0), sends)
         }
     }
 }

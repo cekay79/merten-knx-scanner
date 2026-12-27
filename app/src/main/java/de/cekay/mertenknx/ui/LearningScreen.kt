@@ -86,6 +86,7 @@ fun LearningScreen(
                     Text(state.gateway?.description() ?: "Suche zuerst unter „Anlagen“ eine KNX-Schnittstelle.")
                 }
                 if (state.status.isNotBlank()) Hint(state.status)
+                state.storageError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
                 when {

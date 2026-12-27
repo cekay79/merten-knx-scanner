@@ -29,6 +29,7 @@ data class LearningState(
     val captureSeconds: Int = 0,
     val candidates: List<LearningCandidate> = emptyList(),
     val error: String? = null,
+    val storageError: String? = null,
     val loading: Boolean = false
 )
 
@@ -74,6 +75,8 @@ internal class LearningSession {
         data = data.copy(groups = inventory.groups, assignments = inventory.assignments,
             permissions = inventory.permissions, loading = false)
     }
+
+    fun storageError(message: String?) { data = data.copy(storageError = message) }
 
     fun error(message: String) { data = data.copy(error = message) }
 
