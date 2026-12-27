@@ -94,6 +94,7 @@ import de.cekay.mertenknx.knx.KnxBusTelegram
 import de.cekay.mertenknx.knx.KnxInventoryRepository
 import de.cekay.mertenknx.knx.LocalLanSnapshot
 import de.cekay.mertenknx.knx.MertenMatchTier
+import de.cekay.mertenknx.knx.NetworkEnvironmentInspector
 import de.cekay.mertenknx.logging.DebugLogEntry
 import de.cekay.mertenknx.logging.LogLevel
 import de.cekay.mertenknx.logging.RemoteDebugLogger
@@ -153,6 +154,7 @@ fun MertenKnxScreen(
                         Text(
                             text = when {
                                 uiState.isScanning -> "Suche Merten KNX im Netzwerk..."
+                                uiState.showingInventory -> "Gespeicherte Geräte · aktuell unbestätigt"
                                 mertenCount > 0 -> "$mertenCount Merten/OEM-Anlage(n) erkannt • v${BuildConfig.VERSION_NAME}"
                                 uiState.devices.isNotEmpty() -> "${uiState.devices.size} KNX-Gateway(s) erkannt • v${BuildConfig.VERSION_NAME}"
                                 else -> "Build #${BuildConfig.VERSION_CODE} • ${uiState.lanSnapshot.transportLabel}"
@@ -223,6 +225,7 @@ fun MertenKnxScreen(
                 modifier = Modifier.padding(innerPadding),
                 uiState = uiState,
                 onStartScan = { vm.startAutomaticScan() },
+                onStopScan = { vm.stopScan() },
                 onManualIpChanged = { vm.updateManualTargetIp(it) },
                 onTestTunnel = { vm.runTunnelHandshakeTest(it) },
                 onOpenBusMonitor = { device ->
@@ -303,6 +306,7 @@ private fun DiscoveryTabContent(
     modifier: Modifier,
     uiState: KnxScannerUiState,
     onStartScan: () -> Unit,
+    onStopScan: () -> Unit,
     onManualIpChanged: (String) -> Unit,
     onTestTunnel: (DiscoveredKnxDevice) -> Unit,
     onOpenBusMonitor: (DiscoveredKnxDevice) -> Unit,
@@ -319,9 +323,13 @@ private fun DiscoveryTabContent(
         item {
             LanOverviewCard(
                 lan = uiState.lanSnapshot,
+                isScanning = uiState.isScanning,
                 manualIp = uiState.manualTargetIp,
                 showManualIp = showManualTarget,
-                onToggleManualIp = { showManualTarget = !showManualTarget },
+                onToggleManualIp = {
+                    showManualTarget = !showManualTarget
+                    if (!showManualTarget) onManualIpChanged("")
+                },
                 onManualIpChanged = onManualIpChanged,
                 onScanManual = onStartScan
             )
@@ -330,11 +338,12 @@ private fun DiscoveryTabContent(
         item {
             ScanStatusCard(
                 uiState = uiState,
-                onStartScan = onStartScan
+                onStartScan = onStartScan,
+                onStopScan = onStopScan
             )
         }
 
-        if (uiState.devices.isEmpty() && !uiState.isScanning) {
+        if ((uiState.devices.isEmpty() || uiState.showingInventory) && !uiState.isScanning) {
             item {
                 EmptyDiscoveryGuideCard(
                     lan = uiState.lanSnapshot,
@@ -342,10 +351,18 @@ private fun DiscoveryTabContent(
                     onExpandManualIp = { showManualTarget = true }
                 )
             }
-        } else {
-            items(uiState.devices, key = { it.id }) { device ->
+        }
+        if (uiState.showingInventory) {
+            item {
+                Text("Gespeicherte Geräte · bei dieser Suche noch nicht bestätigt",
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+            }
+        }
+        if (uiState.devices.isNotEmpty()) {
+            items(uiState.devices, key = { it.id + "_" + it.ipAddress }) { device ->
                 DiscoveredDeviceCard(
                     device = device,
+                    lan = uiState.lanSnapshot,
                     isTestingTunnel = uiState.testingTunnelDeviceId == device.id,
                     onTestTunnel = { onTestTunnel(device) },
                     onOpenBusMonitor = { onOpenBusMonitor(device) },
@@ -360,6 +377,7 @@ private fun DiscoveryTabContent(
 @Composable
 private fun LanOverviewCard(
     lan: LocalLanSnapshot,
+    isScanning: Boolean,
     manualIp: String,
     showManualIp: Boolean,
     onToggleManualIp: () -> Unit,
@@ -399,7 +417,7 @@ private fun LanOverviewCard(
                 }
 
                 Text(
-                    text = if (showManualIp) "Ziel-IP ausblenden" else "+ Ziel-IP (VPN/VLAN)",
+                    text = if (showManualIp) "Ziel-IP ausblenden" else "+ KNX-IP",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.clickable { onToggleManualIp() }
@@ -413,23 +431,36 @@ private fun LanOverviewCard(
             ) {
                 MetricMiniColumn("Smartphone-IP", lan.localIpv4)
                 MetricMiniColumn("Subnetz", lan.subnetCidrLabel)
-                MetricMiniColumn("Gateway", lan.gatewayIpv4)
+                MetricMiniColumn("Heimrouter", lan.gatewayIpv4)
             }
 
             AnimatedVisibility(visible = showManualIp) {
                 Column(modifier = Modifier.padding(top = 12.dp)) {
+                    val target = manualIp.trim()
+                    val valid = NetworkEnvironmentInspector.isValidTargetIpv4(target) &&
+                        target != lan.localIpv4 && target != lan.broadcastIpv4
                     OutlinedTextField(
                         value = manualIp,
+                        isError = target.isNotEmpty() && !valid,
+                        enabled = !isScanning,
                         onValueChange = onManualIpChanged,
                         label = { Text("Optionale KNX-Gateway IP (z. B. 192.168.10.20)") },
-                        placeholder = { Text("Für anderes VLAN oder Fritz!Box WireGuard VPN") },
+                        placeholder = { Text("Eine bekannte private IP-Adresse") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (manualIp.isNotBlank()) {
+                    if (target.isNotEmpty() && !valid) {
+                        Text("Bitte die private IPv4-Adresse des KNX-Gateways eingeben.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    } else if (valid) {
+                        if (!NetworkEnvironmentInspector.isInSubnet(lan.localIpv4, lan.cidrPrefix, target)) {
+                            Text("Außerhalb des lokalen Netzes. Direktzugriff erfordert eine passende Route.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         Spacer(modifier = Modifier.height(8.dp))
                         FilledTonalButton(
                             onClick = onScanManual,
+                            enabled = !isScanning,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -446,7 +477,8 @@ private fun LanOverviewCard(
 @Composable
 private fun ScanStatusCard(
     uiState: KnxScannerUiState,
-    onStartScan: () -> Unit
+    onStartScan: () -> Unit,
+    onStopScan: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(
@@ -456,7 +488,7 @@ private fun ScanStatusCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = "Automatische 4-Stufen Merten KNX-Erkennung",
+                text = "InSideControl und KNX/IP",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold
@@ -480,32 +512,44 @@ private fun ScanStatusCard(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "UDP 3671 Multicast • Core v2 • Subnetz-Unicast • SSDP/mDNS\n" +
-                        "Pakete: ${uiState.packetsSent} gesendet • ${uiState.responsesReceived} KNX-Antworten",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 15.sp
-                )
+            val diagnostics = uiState.diagnostics
+            Text(
+                text = "KNX-Anfragen  ${uiState.packetsSent} gesendet · ${diagnostics.sendFailures} Fehler\n" +
+                    "UDP-Eingang  ${diagnostics.rawPackets} · KNX gültig  ${uiState.responsesReceived}\n" +
+                    "Verworfen  ${diagnostics.rejected} · Sonstiger Verkehr  ${diagnostics.unrelated}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (diagnostics.groupRequestSent)
+                    "Suche nach alten IPs · ${diagnostics.groupReplies} Antworten am Gruppenport"
+                else if (uiState.isScanning) "Multicast wird vorbereitet …"
+                else "Keine Gruppenanfrage gesendet",
+                color = MaterialTheme.colorScheme.secondary,
+                style = MaterialTheme.typography.bodySmall
+            )
+            diagnostics.issues.forEach { issue ->
+                Text(issue, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (diagnostics.controllerHints.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Controller-Hinweise ohne KNX-Bestätigung", style = MaterialTheme.typography.labelLarge)
+                diagnostics.controllerHints.forEach { hint ->
+                    Text(hint, style = MaterialTheme.typography.bodySmall)
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
             Button(
-                onClick = onStartScan,
-                enabled = !uiState.isScanning,
+                onClick = if (uiState.isScanning) onStopScan else onStartScan,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(if (uiState.isScanning) Icons.Default.Close else Icons.Default.Refresh,
+                    contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    if (uiState.isScanning) "Netzwerk wird gescannt..."
-                    else "Merten KNX Anlage automatisch erkennen"
-                )
+                Text(if (uiState.isScanning) "Suche abbrechen" else "KNX-Gateways suchen")
             }
         }
     }
@@ -515,6 +559,7 @@ private fun ScanStatusCard(
 @Composable
 private fun DiscoveredDeviceCard(
     device: DiscoveredKnxDevice,
+    lan: LocalLanSnapshot,
     isTestingTunnel: Boolean,
     onTestTunnel: () -> Unit,
     onOpenBusMonitor: () -> Unit,
@@ -562,7 +607,7 @@ private fun DiscoveredDeviceCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (device.responseTimeMs > 0) {
                         Text(
-                            text = "${device.responseTimeMs} ms",
+                            text = "Nach ${device.responseTimeMs} ms",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -583,6 +628,19 @@ private fun DiscoveredDeviceCard(
                 color = MaterialTheme.colorScheme.secondary
             )
 
+            if (lan.isConnectedToLan && !NetworkEnvironmentInspector.isInSubnet(
+                    lan.localIpv4, lan.cidrPrefix, device.ipAddress
+                )
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    "${device.ipAddress} liegt außerhalb von ${lan.subnetCidrLabel}. " +
+                        "Mögliche alte statische IP. Für den Tunnel müssen beide Geräte einander erreichen. " +
+                        "IP-Konfiguration des Gateways prüfen lassen.",
+                    color = MaterialTheme.colorScheme.tertiary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             // Critical alerts: Programming mode active or Bus voltage error!
             if (device.programmingModeActive) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -643,7 +701,7 @@ private fun DiscoveredDeviceCard(
                     KeyValRow("Phys. KNX-Adresse", "${device.individualAddress} • ${device.topologyRole}")
                     KeyValRow("MAC / Serien-Nr.", "${device.macAddress} • ${device.serialNumberHex}")
                     device.busVoltageOk?.let { ok ->
-                        KeyValRow("TP1 Busspannung", if (ok) "OK (29V KNX-Bus aktiv)" else "Keine Busspannung!")
+                        KeyValRow("TP1 Busspannung", if (ok) "Busverbindung OK" else "Keine Busspannung!")
                     }
                     if (device.tunnelSlots.isNotEmpty()) {
                         val free = device.tunnelSlots.count { it.isFree }
@@ -666,7 +724,7 @@ private fun DiscoveredDeviceCard(
                     )
                 }
                 if (device.tcpKnxSupported) {
-                    ProtocolBadge(text = "TCP 3671", highlight = false)
+                    ProtocolBadge(text = "TCP ${device.port}", highlight = false)
                 }
                 device.discoveryVectors.forEach { vec ->
                     ProtocolBadge(text = vec, highlight = false)
@@ -845,17 +903,18 @@ private fun EmptyDiscoveryGuideCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "Noch kein Merten KNX IP-Gateway im aktuellen Subnetz geantwortet",
+                text = "Kein aktueller KNX-Treffer",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Prüfpunkte für Merten KNX Anlagen:\n" +
-                    "1. Ist dein Smartphone im selben Heim-WLAN (${lan.subnetCidrLabel}) wie der Schaltschrank-Switch (kein Gäste-WLAN)?\n" +
-                    "2. Besitzt deine Merten KNX-Anlage eine IP-Schnittstelle (z. B. Merten KNX/IP-Router REG-K, KNX/IP-Interface REG-K, SpaceLogic KNX IP, Wiser for KNX oder spaceLYnk)?\n" +
-                    "3. Leuchtet die grüne Betriebs-/LAN-LED am Merten IP-Modul im Verteiler?\n" +
-                    "4. Liegt das KNX-Gateway in einem eigenen IoT-VLAN oder hinter VPN? Dann gib oben die Ziel-IP manuell ein.",
+                text = "InSideControl MEG/MTN6500-0113\n" +
+                    "1. Leuchten oder blinken die grünen LEDs für KNX und LAN?\n" +
+                    "2. Gehören WLAN und KNX-Anschluss zum selben lokalen Netz, ohne Gäste-Isolation?\n" +
+                    "3. Die Suche bittet auch um Antworten per Multicast. So können ältere IP-Adressen sichtbar werden. " +
+                    "Ein anderes VLAN oder gefiltertes Multicast kann das verhindern.\n" +
+                    "4. Ist die frühere KNX-IP bekannt, gib sie oben ein. Der Router im Netz ${lan.subnetCidrLabel} ist ein separates Gerät.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 18.sp

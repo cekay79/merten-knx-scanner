@@ -29,8 +29,7 @@ sealed interface BusMonitorEvent {
 object KnxDiagnosticClient {
 
     /**
-     * Performs a safe, non-intrusive KNXnet/IP Tunneling handshake test (CONNECT_REQUEST -> DISCONNECT_REQUEST)
-     * against [device], verifying real bus connectivity and free tunneling slots in < 100 ms.
+     * Opens a temporary KNXnet/IP tunnel and requests disconnection after a successful handshake.
      */
     suspend fun testTunnelConnection(
         context: Context,
@@ -41,21 +40,18 @@ object KnxDiagnosticClient {
         val localIpBytes = NetworkEnvironmentInspector.ipv4ToBytes(lan.snapshot.localIpv4)
             ?: byteArrayOf(0, 0, 0, 0)
 
-        val sock = DatagramSocket(null).apply {
-            reuseAddress = true
-            soTimeout = 1600
-            val bindAddr = lan.localAddress ?: InetAddress.getByName("0.0.0.0")
-            bind(InetSocketAddress(bindAddr, 0))
-            lan.network?.let { runCatching { it.bindSocket(this) } }
-        }
-
+        val sock = DatagramSocket(null)
         val startedAt = System.currentTimeMillis()
         try {
+            val bindAddr = requireNotNull(lan.localAddress) { "Kein lokales Netz verfügbar" }
+            sock.soTimeout = 1600
+            lan.network?.bindSocket(sock)
+            sock.bind(InetSocketAddress(bindAddr, 0))
             val targetAddr = InetAddress.getByName(device.ipAddress)
             val connectReq = KnxProtocolParser.buildTunnelConnectRequest(localIpBytes, sock.localPort)
             sock.send(DatagramPacket(connectReq, connectReq.size, targetAddr, device.port))
 
-            // Also send NAT-mode fallback connect request if no response after 600ms
+            // Also send NAT-mode fallback connect request if no response after the first timeout
             val buf = ByteArray(512)
             var parsedResp: ParsedConnectResponse? = null
             var latencyMs = 0L
@@ -130,7 +126,9 @@ object KnxDiagnosticClient {
         } catch (_: SocketTimeoutException) {
             val elapsed = System.currentTimeMillis() - startedAt
             val msg = when {
-                device.supportsKnxSecure -> "Timeout auf unverschlüsseltem Tunnel — KNX IP Secure Verschlüsselung ist auf diesem Merten-Gateway aktiv."
+                !NetworkEnvironmentInspector.isInSubnet(lan.snapshot.localIpv4, lan.snapshot.cidrPrefix, device.ipAddress) ->
+                    "Timeout. Die Gateway-IP liegt außerhalb des lokalen Netzes. Hin- und Rückweg prüfen."
+                device.supportsKnxSecure -> "Timeout. Erreichbarkeit und KNX-IP-Secure-Einstellungen prüfen."
                 !device.supportsTunnelling && device.supportsRouting -> "Gerät arbeitet als reiner KNX IP-Router ohne unverschlüsseltes Tunneling."
                 else -> "Timeout nach ${elapsed} ms auf UDP ${device.port}."
             }
@@ -177,25 +175,24 @@ object KnxDiagnosticClient {
         // 1. Attempt read-only Tunneling connection first if supported
         if (device.supportsTunnelling) {
             emit(BusMonitorEvent.StatusChanged("Verbinde Read-Only Tunnel mit ${device.ipAddress}:${device.port}...", false))
-            val sock = DatagramSocket(null).apply {
-                reuseAddress = true
-                soTimeout = 1200
-                val bindAddr = lan.localAddress ?: InetAddress.getByName("0.0.0.0")
-                bind(InetSocketAddress(bindAddr, 0))
-                lan.network?.let { runCatching { it.bindSocket(this) } }
-            }
-
+            val sock = DatagramSocket(null)
             var activeChannelId: Int? = null
             try {
+                val bindAddr = requireNotNull(lan.localAddress) { "Kein lokales Netz verfügbar" }
+                sock.soTimeout = 1200
+                lan.network?.bindSocket(sock)
+                sock.bind(InetSocketAddress(bindAddr, 0))
                 val req = KnxProtocolParser.buildTunnelConnectRequest(localIpBytes, sock.localPort)
                 sock.send(DatagramPacket(req, req.size, targetAddr, device.port))
 
                 val hsBuf = ByteArray(512)
                 val hsPkt = DatagramPacket(hsBuf, hsBuf.size)
-                val resp = runCatching {
+                val resp = try {
                     sock.receive(hsPkt)
                     KnxProtocolParser.parseConnectResponse(hsPkt.data, hsPkt.length)
-                }.getOrNull()
+                } catch (_: SocketTimeoutException) {
+                    null
+                }
 
                 if (resp != null && resp.statusCode == 0x00) {
                     activeChannelId = resp.channelId
@@ -245,13 +242,10 @@ object KnxDiagnosticClient {
                         }
                     }
                     return@flow
-                } else if (resp != null) {
-                    emit(
-                        BusMonitorEvent.StatusChanged(
-                            "Tunnel nicht frei (${resp.statusMessage}) — wechsle auf passiven KNX IP-Routing-Multicast...",
-                            false
-                        )
-                    )
+                } else {
+                    val reason = resp?.statusMessage ?: "Keine Tunnelantwort. Direkte Erreichbarkeit prüfen."
+                    emit(BusMonitorEvent.StatusChanged(reason, false))
+                    if (!device.supportsRouting) return@flow
                 }
             } finally {
                 if (activeChannelId != null) {
@@ -271,6 +265,10 @@ object KnxDiagnosticClient {
             }
         }
 
+        if (!device.supportsRouting) {
+            emit(BusMonitorEvent.StatusChanged("Keine unterstützte Monitor-Verbindung gemeldet.", false))
+            return@flow
+        }
         // 2. Fallback / Routing Mode: Passive Multicast listener on 224.0.23.12:3671 (or custom routing multicast IP)
         val routingIp = device.multicastAddress.takeIf {
             it.startsWith("224.") || it.startsWith("239.")
@@ -282,12 +280,14 @@ object KnxDiagnosticClient {
             runCatching { acquire() }
         }
 
+        var opened: MulticastSocket? = null
         val mSock = runCatching {
             MulticastSocket(null).apply {
+                opened = this
                 reuseAddress = true
                 soTimeout = 1000
                 bind(InetSocketAddress(KnxProtocolParser.KNX_PORT))
-                lan.network?.let { runCatching { it.bindSocket(this) } }
+                lan.network?.bindSocket(this)
                 val group = InetAddress.getByName(routingIp)
                 if (lan.networkInterface != null) {
                     joinGroup(InetSocketAddress(group, KnxProtocolParser.KNX_PORT), lan.networkInterface)
@@ -297,13 +297,14 @@ object KnxDiagnosticClient {
                 }
             }
         }.getOrElse { err ->
+            opened?.close()
+            runCatching { if (mLock?.isHeld == true) mLock.release() }
             emit(
                 BusMonitorEvent.StatusChanged(
                     "Bus-Monitor konnte nicht gebunden werden: ${err.message}",
                     false
                 )
             )
-            runCatching { if (mLock?.isHeld == true) mLock.release() }
             return@flow
         }
 

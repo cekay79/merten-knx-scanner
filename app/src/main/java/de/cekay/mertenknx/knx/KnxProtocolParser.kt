@@ -73,8 +73,8 @@ object KnxProtocolParser {
     private const val DIB_IP_CUR_CONFIG = 0x04
     private const val DIB_KNX_ADDRESSES = 0x05
     private const val DIB_SEC_SUPP_SVC_FAMILIES = 0x06
-    private const val DIB_EXT_DEVICE_INFO = 0x07
-    private const val DIB_TUNNELLING_INFO = 0x08
+    private const val DIB_TUNNELLING_INFO = 0x07
+    private const val DIB_EXT_DEVICE_INFO = 0x08
     private const val DIB_MFR_DATA = 0xFE
 
     fun buildSearchRequest(localIpv4: ByteArray, localPort: Int): ByteArray {
@@ -83,9 +83,10 @@ object KnxProtocolParser {
 
     /**
      * Builds KNXnet/IP Core v2 Extended Search Request (0x020B).
-     * When [requestExtendedDibs] is true, appends SRP 0x04 (SELECT_BY_DIB_TYPE)
-     * requesting Device Info (0x01), Service Families (0x02), Secured Families (0x06),
-     * Extended Device Info (0x07), and Tunneling Info (0x08).
+     * When [requestExtendedDibs] is true, appends SRP 0x04 (REQUEST_DIBS)
+     * requesting device info, service families, configured and current IP settings,
+     * KNX addresses, secured families,
+     * tunnelling info (0x07) and extended device info (0x08).
      */
     fun buildSearchRequestExtended(
         localIpv4: ByteArray,
@@ -95,14 +96,16 @@ object KnxProtocolParser {
         require(localIpv4.size == 4) { "IPv4 address must be 4 bytes" }
         val srpBytes = if (requestExtendedDibs) {
             byteArrayOf(
-                0x08, // SRP block length (2 + 6 DIB codes)
-                0x04, // SRP type 0x04 = SELECT_BY_DIB_TYPE (mandatory bit 7 = 0)
-                0x01,
-                0x02,
-                0x05,
-                0x06,
-                0x07,
-                0x08
+                0x0A, // SRP block length (2 + 8 DIB codes)
+                0x04, // REQUEST_DIBS, optional
+                DIB_DEVICE_INFO.toByte(),
+                DIB_SUPP_SVC_FAMILIES.toByte(),
+                DIB_IP_CONFIG.toByte(),
+                DIB_IP_CUR_CONFIG.toByte(),
+                DIB_KNX_ADDRESSES.toByte(),
+                DIB_SEC_SUPP_SVC_FAMILIES.toByte(),
+                DIB_TUNNELLING_INFO.toByte(),
+                DIB_EXT_DEVICE_INFO.toByte()
             )
         } else {
             ByteArray(0)
@@ -221,8 +224,10 @@ object KnxProtocolParser {
         if (headerLen != KNX_HEADER_SIZE || (protoVersion != 0x10 && protoVersion != 0x20)) return null
 
         val serviceType = readUInt16(raw, 2)
-        val declaredTotalLen = readUInt16(raw, 4)
-        val effectiveLen = minOf(length, if (declaredTotalLen >= headerLen) declaredTotalLen else length)
+        // The socket reuses a larger receive buffer. Never complete a truncated
+        // datagram from stale bytes, even if the device DIB already fits.
+        val effectiveLen = readUInt16(raw, 4)
+        if (effectiveLen !in headerLen..length) return null
 
         if (serviceType != SERVICE_SEARCH_RESPONSE &&
             serviceType != SERVICE_SEARCH_RESPONSE_EXTENDED &&
@@ -240,7 +245,7 @@ object KnxProtocolParser {
         if (serviceType == SERVICE_SEARCH_RESPONSE || serviceType == SERVICE_SEARCH_RESPONSE_EXTENDED) {
             if (offset + 8 > effectiveLen) return null
             val hpaiLen = raw[offset].toInt() and 0xFF
-            if (hpaiLen < 8 || offset + hpaiLen > effectiveLen) return null
+            if (hpaiLen != 8 || (raw[offset + 1].toInt() and 0xFF) != HPAI_IPV4_UDP) return null
             val rawIp = formatIpv4(raw, offset + 2)
             val rawPort = readUInt16(raw, offset + 6)
             if (rawIp != "0.0.0.0") controlIp = rawIp
@@ -250,7 +255,7 @@ object KnxProtocolParser {
 
         var friendlyName = ""
         var individualAddress = "0.0.0"
-        var knxMedium = "KNX TP1"
+        var mediumCode = 0
         var programmingModeActive = false
         var projectInstallationId = 0
         var serialNumberHex = ""
@@ -268,17 +273,17 @@ object KnxProtocolParser {
         val tunnelSlots = mutableListOf<KnxTunnelSlot>()
         var parsedDeviceInfo = false
 
-        while (offset + 2 <= effectiveLen) {
+        while (offset < effectiveLen) {
+            if (offset + 2 > effectiveLen) return null
             val dibLen = raw[offset].toInt() and 0xFF
-            if (dibLen < 2 || offset + dibLen > effectiveLen) break
+            if (dibLen < 2 || offset + dibLen > effectiveLen) return null
             val dibType = raw[offset + 1].toInt() and 0xFF
 
             when (dibType) {
                 DIB_DEVICE_INFO -> {
                     if (dibLen >= 54) {
                         parsedDeviceInfo = true
-                        val mediumCode = raw[offset + 2].toInt() and 0xFF
-                        knxMedium = formatKnxMedium(mediumCode)
+                        mediumCode = raw[offset + 2].toInt() and 0xFF
                         val devStatus = raw[offset + 3].toInt() and 0xFF
                         programmingModeActive = (devStatus and 0x01) != 0
                         individualAddress = formatIndividualAddress(readUInt16(raw, offset + 4))
@@ -336,7 +341,7 @@ object KnxProtocolParser {
                         val mask = formatIpv4(raw, offset + 6)
                         val gw = formatIpv4(raw, offset + 10)
                         val assign = raw[offset + 15].toInt() and 0xFF
-                        val mode = if ((assign and 0x02) != 0) "DHCP" else "Manuell (ETS)"
+                        val mode = formatIpAssignment(assign)
                         if (ipConfigSummary == null) {
                             ipConfigSummary = "$mode • Subnetz $mask • Gateway $gw"
                         }
@@ -349,11 +354,7 @@ object KnxProtocolParser {
                         val gw = formatIpv4(raw, offset + 10)
                         val dhcpServer = formatIpv4(raw, offset + 14)
                         val assign = raw[offset + 18].toInt() and 0xFF
-                        val mode = when {
-                            (assign and 0x02) != 0 -> "DHCP ($dhcpServer)"
-                            (assign and 0x04) != 0 -> "AutoIP"
-                            else -> "Statisch (ETS)"
-                        }
+                        val mode = formatIpAssignment(assign, dhcpServer)
                         ipConfigSummary = "$mode • Maske $mask • GW $gw"
                     }
                 }
@@ -384,15 +385,15 @@ object KnxProtocolParser {
                 }
 
                 DIB_TUNNELLING_INFO -> {
-                    if (dibLen >= 4) {
+                    if (dibLen >= 8 && dibLen % 4 == 0) {
                         val apdu = readUInt16(raw, offset + 2)
                         if (apdu > 0 && maxApduLength == null) maxApduLength = apdu
                         var i = offset + 4
                         while (i + 3 < offset + dibLen) {
                             val slotIa = formatIndividualAddress(readUInt16(raw, i))
-                            // Status word: low bits per KNX Core v2 / AN184
+                            // ISO 22510 Fig. 59: bits 15..3 are reserved and normally set.
                             val flags = readUInt16(raw, i + 2)
-                            val isUsable = (flags and 0x04) != 0 || flags != 0
+                            val isUsable = (flags and 0x04) != 0
                             val isAuthorized = (flags and 0x02) != 0
                             val isFree = (flags and 0x01) != 0
                             tunnelSlots += KnxTunnelSlot(
@@ -432,18 +433,20 @@ object KnxProtocolParser {
             controlEndpointPort = controlPort,
             friendlyName = friendlyName.ifBlank { "KNXnet/IP Gerät ($individualAddress)" },
             individualAddress = individualAddress,
-            knxMedium = knxMedium,
+            knxMedium = formatKnxMedium(mediumCode),
             programmingModeActive = programmingModeActive,
             projectInstallationId = projectInstallationId,
             serialNumberHex = serialNumberHex,
             explicitManufacturerCode = explicitMfrCode,
             multicastAddress = multicastAddress,
             macAddress = macAddress,
-            busVoltageOk = busVoltageOk,
+            // Only a TP1 connection has an associated wired bus status.
+            busVoltageOk = if (mediumCode == 0x02) busVoltageOk else null,
             maxApduLength = maxApduLength,
             maskVersionHex = maskVersionHex,
             serviceFamilies = mergedFamilies,
-            additionalTunnelAddresses = additionalAddresses,
+            // The address DIB may precede the device DIB in extended responses.
+            additionalTunnelAddresses = additionalAddresses.filterNot { it == individualAddress },
             tunnelSlots = tunnelSlots,
             ipConfigSummary = ipConfigSummary
         )
@@ -658,11 +661,25 @@ object KnxProtocolParser {
         }
     }
 
+    // IP_CONFIG advertises enabled methods, IP_CUR_CONFIG identifies the current one.
+    private fun formatIpAssignment(methods: Int, server: String? = null): String {
+        val labels = buildList {
+            if ((methods and 0x01) != 0) add("Statisch (ETS)")
+            if ((methods and 0x02) != 0) add("BootP")
+            if ((methods and 0x04) != 0) add("DHCP")
+            if ((methods and 0x08) != 0) add("AutoIP")
+        }
+        val mode = labels.joinToString(" / ").ifEmpty { "Unbekannt" }
+        return if ((methods and 0x06) != 0 && server != null && server != "0.0.0.0") {
+            "$mode ($server)"
+        } else mode
+    }
+
     private fun formatKnxMedium(code: Int): String {
         return when (code) {
-            0x01 -> "TP1 (KNX Busleitung)"
-            0x02 -> "PL110 (Powerline)"
-            0x04 -> "RF (KNX Funk)"
+            0x02 -> "TP1 (KNX Busleitung)"
+            0x04 -> "PL110 (Powerline)"
+            0x10 -> "RF (KNX Funk)"
             0x20 -> "KNX IP"
             else -> "KNX Medium 0x${code.toString(16).uppercase(Locale.ROOT)}"
         }
