@@ -11,7 +11,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -77,6 +79,7 @@ object KnxDiscoveryEngine {
         var bestResponseTimeMs: Long = Long.MAX_VALUE
     )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun runFullDiscovery(
         context: Context,
         manualTargetIp: String? = null,
@@ -274,31 +277,25 @@ object KnxDiscoveryEngine {
                                     0.05f + 0.12f * (index + 1) / batches.size)
                             }
 
-                            // Keep receivers open for a full response window after the repeated search.
-                            val repeatAt = nowMs() + 1_000L
-                            var deadline = repeatAt + KnxDiscoverySession.LISTEN_MS
-                            var repeated = false
-                            var nextProgress = 0L
-                            while (isActive) {
-                                val now = nowMs()
-                                if (!repeated && now >= repeatAt) {
-                                    searchLan()
-                                    repeated = true
-                                    deadline = nowMs() + KnxDiscoverySession.LISTEN_MS
-                                }
-                                val left = deadline - now
-                                if (left <= 0) break
-                                if (now >= nextProgress) {
+                            collectKnxReplies(
+                                nowMs = ::nowMs,
+                                repeatSearch = ::searchLan,
+                                receive = { wait ->
+                                    // Atomically choose one event so a concurrent timeout cannot lose a reply.
+                                    select<ReceivedPacket?> {
+                                        incoming.onReceive { it }
+                                        onTimeout(wait) { null }
+                                    }
+                                },
+                                onPacket = ::handle,
+                                onProgress = { left, fraction ->
                                     val seconds = (left + 999) / 1000
                                     val label = if (session.snapshot().groupRequestSent)
                                         "Warte auf KNX-Antworten, auch von alten IPs · $seconds s"
                                     else "Warte auf KNX-Antworten · $seconds s"
-                                    snapshot(label, 0.18f + 0.70f * (1f - left / 11_000f).coerceIn(0f, 1f))
-                                    nextProgress = now + 250L
+                                    snapshot(label, 0.18f + 0.70f * fraction)
                                 }
-                                val packet = withTimeoutOrNull(minOf(left, 200L)) { incoming.receive() }
-                                if (packet != null) handle(packet)
-                            }
+                            )
                         } finally {
                             receivers.forEach { it.cancel() }
                             socket.close()

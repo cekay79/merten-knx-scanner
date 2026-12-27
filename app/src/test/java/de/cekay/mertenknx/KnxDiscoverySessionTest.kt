@@ -12,6 +12,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.SocketException
+import de.cekay.mertenknx.knx.collectKnxReplies
+import kotlinx.coroutines.runBlocking
 
 class KnxDiscoverySessionTest {
     private val lan = LocalLanSnapshot(true, "WLAN", "wlan0", "192.168.178.42", 24,
@@ -95,5 +97,30 @@ class KnxDiscoverySessionTest {
         session.sent(groupRequest = false)
         assertTrue(session.resultLabel(0, 0, 1).contains("Hinweise"))
         assertTrue(session.resultLabel(0, 0, 0).contains("eingeschränkt"))
+    }
+
+    @Test
+    fun `real collection loop keeps listening across quiet periods and accepts late gateway reply`() = runBlocking {
+        var clock = 0L
+        var retries = 0
+        val session = KnxDiscoverySession(lan, null, startedNs = 0L)
+        val results = mutableListOf<String>()
+        val ticks = mutableListOf<Float>()
+        collectKnxReplies(
+            nowMs = { clock },
+            repeatSearch = { retries++ },
+            receive = { wait ->
+                clock += wait
+                if (clock == 7_200L) ReceivedPacket(
+                    legacy, 3671, insideControlResponse(), true, clock * 1_000_000L
+                ) else null
+            },
+            onPacket = { results += requireNotNull(session.accept(it)).ip },
+            onProgress = { _, fraction -> ticks += fraction }
+        )
+        assertEquals(1, retries)
+        assertEquals(11_000L, clock)
+        assertEquals(listOf(legacy), results)
+        assertTrue(ticks.zipWithNext().all { (a, b) -> b >= a })
     }
 }

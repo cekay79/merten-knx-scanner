@@ -1,6 +1,8 @@
 package de.cekay.mertenknx.knx
 
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 
 /** Immutable per-scan counters. These count KNX sockets only, excluding our own echoes. */
 data class DiscoveryDiagnostics(
@@ -155,5 +157,37 @@ internal class KnxDiscoverySession(
         rejected > 0 -> "UDP-Daten empfangen, aber keine gültige KNX-Antwort erkannt."
         !groupSent -> "Keine KNX-Antwort. Suche nach alten IPs über Multicast eingeschränkt."
         else -> "Keine KNX-Antwort auf ${lan.interfaceName} (${lan.subnetCidrLabel})."
+    }
+}
+
+/** Measured against a monotonic clock. A quiet polling interval never ends discovery. */
+internal suspend fun collectKnxReplies(
+    nowMs: () -> Long,
+    repeatSearch: () -> Unit,
+    receive: suspend (Long) -> ReceivedPacket?,
+    onPacket: (ReceivedPacket) -> Unit,
+    onProgress: (remainingMs: Long, fraction: Float) -> Unit
+) {
+    val retryDelay = 1_000L
+    val repeatAt = nowMs() + retryDelay
+    val total = retryDelay + KnxDiscoverySession.LISTEN_MS
+    var deadline = repeatAt + KnxDiscoverySession.LISTEN_MS
+    var repeated = false
+    var nextProgress = Long.MIN_VALUE
+    while (currentCoroutineContext().isActive) {
+        val now = nowMs()
+        if (!repeated && now >= repeatAt) {
+            repeatSearch()
+            repeated = true
+            deadline = nowMs() + KnxDiscoverySession.LISTEN_MS
+            continue
+        }
+        val left = deadline - now
+        if (left <= 0) break
+        if (now >= nextProgress) {
+            onProgress(left, (1f - left.toFloat() / total).coerceIn(0f, 1f))
+            nextProgress = now + 250L
+        }
+        receive(minOf(left, 200L))?.let(onPacket)
     }
 }

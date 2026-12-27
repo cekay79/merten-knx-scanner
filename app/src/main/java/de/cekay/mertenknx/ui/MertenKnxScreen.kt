@@ -326,7 +326,10 @@ private fun DiscoveryTabContent(
                 isScanning = uiState.isScanning,
                 manualIp = uiState.manualTargetIp,
                 showManualIp = showManualTarget,
-                onToggleManualIp = { showManualTarget = !showManualTarget },
+                onToggleManualIp = {
+                    showManualTarget = !showManualTarget
+                    if (!showManualTarget) onManualIpChanged("")
+                },
                 onManualIpChanged = onManualIpChanged,
                 onScanManual = onStartScan
             )
@@ -428,7 +431,7 @@ private fun LanOverviewCard(
             ) {
                 MetricMiniColumn("Smartphone-IP", lan.localIpv4)
                 MetricMiniColumn("Subnetz", lan.subnetCidrLabel)
-                MetricMiniColumn("IP-Router", lan.gatewayIpv4)
+                MetricMiniColumn("Heimrouter", lan.gatewayIpv4)
             }
 
             AnimatedVisibility(visible = showManualIp) {

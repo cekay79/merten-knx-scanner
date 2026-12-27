@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -179,7 +181,15 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
         if (_uiState.value.testingTunnelDeviceId != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(testingTunnelDeviceId = device.id) }
-            val result = KnxDiagnosticClient.testTunnelConnection(getApplication(), device)
+            val result = try {
+                KnxDiagnosticClient.testTunnelConnection(getApplication(), device)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                RemoteDebugLogger.log(LogLevel.WARN, "TunnelTest", "Kein Zugriff (${e.javaClass.simpleName})")
+                _uiState.update { it.copy(testingTunnelDeviceId = null, scanPhaseLabel = "Tunnel-Test fehlgeschlagen.") }
+                return@launch
+            }
             _uiState.update { st ->
                 val updatedList = st.devices.map {
                     if (it.id == device.id) it.copy(lastTunnelTest = result) else it
@@ -218,6 +228,12 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
         }
         monitorJob = viewModelScope.launch {
             KnxDiagnosticClient.observeReadOnlyBusMonitor(getApplication(), device)
+                .catch { failure ->
+                    emit(BusMonitorEvent.StatusChanged("Monitor fehlgeschlagen (${failure.javaClass.simpleName}).", false))
+                }
+                .onCompletion { cause ->
+                    if (cause == null) _uiState.update { it.copy(isBusMonitorRunning = false) }
+                }
                 .collect { event ->
                     when (event) {
                         is BusMonitorEvent.StatusChanged -> {
