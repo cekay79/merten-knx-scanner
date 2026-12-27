@@ -1,0 +1,10 @@
+{
+  "projectId": "cekay-322611",
+  "firestoreDatabaseId": "merten-knx-scanner-db",
+  "region": "europe-west1",
+  "collections": {
+    "users/{userId}": "Authenticated owner device metadata (no PII email stored)",
+    "users/{userId}/debug_logs/{logId}": "Immutable owner-only smartphone crash and discovery telemetry logs",
+    "users/{userId}/knx_gateways/{gatewayId}": "Owner-only inventory of discovered Merten / KNXnet/IP gateways"
+  }
+}
