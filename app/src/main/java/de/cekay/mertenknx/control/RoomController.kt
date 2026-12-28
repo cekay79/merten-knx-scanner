@@ -7,6 +7,10 @@ import de.cekay.mertenknx.knx.KnxControlLink
 import de.cekay.mertenknx.knx.KnxControlResult
 import de.cekay.mertenknx.learning.BusController
 import de.cekay.mertenknx.learning.LearningState
+import de.cekay.mertenknx.learning.halfDegrees
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -168,7 +172,7 @@ internal class RoomController(
 
     override fun sendBound(room: HomeRoom, slot: RoomSlot, item: ControlItem, value: Int) {
         val data = bus.state.value
-        if (slot == RoomSlot.ACTUAL || (!room.climate && slot != RoomSlot.LIGHT) ||
+        if (slot == RoomSlot.ACTUAL || slot == RoomSlot.HEAT || (!room.climate && slot != RoomSlot.LIGHT) ||
             item.assignment.type != slot.type ||
             data.bindings.singleOrNull { it.room == room && it.slot == slot }?.address != item.assignment.address
         ) return
@@ -189,7 +193,8 @@ internal class RoomController(
             current = current.copy(feedback = "Nicht gesendet. Zuordnung, Wert und Freigabe prüfen.")
             return
         }
-        val observed = bus.state.value.groups.firstOrNull { it.address == command.address }
+        val before = bus.state.value
+        val observed = before.groups.firstOrNull { it.address == command.address }
         current = current.copy(busy = command.address, feedback = null)
         scope.launch {
             val result = try {
@@ -200,6 +205,9 @@ internal class RoomController(
                 owner.close()
                 KnxControlResult.UNKNOWN
             }
+            if (link !== owner) return@launch
+            val message = if (command.kind == ControlKind.OFFSET && result == KnxControlResult.CONFIRMED)
+                awaitTarget(owner, item, command.value, before) else result.message
             if (link === owner) {
                 // Some tunnels never echo our own writes as bus observations. Preserve only a
                 // separately labelled command baseline. A real indication always takes priority.
@@ -213,9 +221,36 @@ internal class RoomController(
                     }
                 }
                 current = current.copy(busy = null, commands = commands,
-                    feedback = "${command.address} · ${result.message}")
+                    feedback = "${command.address} · $message")
                 if (owner.isClosed) close("Steuerung getrennt. Bitte erneut verbinden.")
             }
         }
+    }
+
+    // A tunnel confirmation proves delivery only. The regulator can emit the
+    // target even before the tunnel ACK. Match a new report against the pre-tap state.
+    private suspend fun awaitTarget(
+        owner: KnxControlLink, item: ControlItem, value: Int, before: LearningState
+    ): String {
+        val profile = requireNotNull(item.assignment.profile)
+        val previous = before.groups.singleOrNull { it.address == profile.target }
+        val state = withTimeoutOrNull(3_000L) {
+            bus.state.first { snapshot ->
+                link !== owner || !sameGateway(snapshot, current.device) || snapshot.groups.any {
+                    it.address == profile.target && it !== previous && it.lastSource == profile.source &&
+                        it.halfDegrees(160..280) != null
+                }
+            }
+        }
+        if (link !== owner || state == null || !sameGateway(state, current.device)) {
+            return "Keine Sollwertmeldung nach 3 s. Am Wandregler prüfen. Keine Wiederholung."
+        }
+        val report = state.groups.single { it.address == profile.target }
+        val actual = requireNotNull(report.halfDegrees(160..280))
+        val label = String.format(Locale.GERMANY, "%.1f °C", actual / 10.0)
+        if (actual != profile.base + value) return "Abweichender Sollwert gemeldet · $label. Betriebsart prüfen."
+        bus.session.confirmShift(item, value, report, before.groups.singleOrNull { it.address == item.assignment.address })
+        bus.flush()
+        return "Sollwert $label vom Regler gemeldet."
     }
 }

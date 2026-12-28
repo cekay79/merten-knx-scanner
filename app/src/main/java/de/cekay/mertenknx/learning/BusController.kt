@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import de.cekay.mertenknx.control.HomeRoom
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxInventoryRepository
 import de.cekay.mertenknx.knx.NetworkEnvironmentInspector
@@ -142,6 +143,12 @@ class BusController(private val app: Application) : LearningActions {
     override fun finishCapture() {
         session.finishCapture()
         flush()
+    }
+
+    override fun adoptThermostat(candidate: ThermostatCandidate, room: HomeRoom, actual: String?): Boolean {
+        val accepted = session.adoptThermostat(candidate, room, actual)
+        if (accepted) flush()
+        return accepted
     }
 
     override fun clearCapture() = session.clearCapture()

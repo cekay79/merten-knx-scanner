@@ -18,7 +18,9 @@ enum class HomeRoom(val label: String, val climate: Boolean) {
 enum class RoomSlot(val label: String, val type: FunctionType) {
     LIGHT("Licht", FunctionType.LIGHT),
     ACTUAL("Isttemperatur", FunctionType.TEMPERATURE),
-    TARGET("Solltemperatur", FunctionType.SETPOINT)
+    TARGET("Solltemperatur", FunctionType.SETPOINT),
+    OFFSET("Verschiebung", FunctionType.OFFSET),
+    HEAT("Heizstellwert", FunctionType.HEAT)
 }
 
 /** A display location for an existing assignment. Write access is managed separately. */

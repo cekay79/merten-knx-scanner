@@ -69,12 +69,26 @@ class ControlCodecTest {
     }
 
     @Test
+    fun signedOffsetsPreserveTheEntireDelta() {
+        checkWrite(ControlKind.OFFSET, -20, "03 00 80 87 38")
+        checkWrite(ControlKind.OFFSET, -15, "03 00 80 87 6A")
+        checkWrite(ControlKind.OFFSET, -5, "03 00 80 87 CE")
+        checkWrite(ControlKind.OFFSET, 0, "03 00 80 00 00")
+        checkWrite(ControlKind.OFFSET, 10, "03 00 80 00 64")
+        for (value in -30..30 step 5) {
+            val encoded = ControlCodec.encode(light.copy(kind = ControlKind.OFFSET, value = value))
+            assertEquals(value / 10.0, KnxProtocolParser.decodeKnxFloat16(encoded[11], encoded[12]), 1e-8)
+        }
+    }
+
+    @Test
     fun `invalid values are rejected before byte conversion`() {
         for (kind in ControlKind.entries) {
             val invalid = when (kind) {
                 ControlKind.SWITCH, ControlKind.MOVE, ControlKind.STOP -> listOf(-1, 2)
                 ControlKind.DIM_REL -> listOf(-2, 2)
                 ControlKind.LEVEL, ControlKind.POSITION -> listOf(-1, 101)
+                ControlKind.OFFSET -> listOf(-35, -31, -2, 1, 29, 31, 35)
                 ControlKind.SETPOINT -> listOf(155, 159, 161, 204, 279, 281, 285)
             }
             for (value in invalid + listOf(Int.MIN_VALUE, Int.MAX_VALUE)) {

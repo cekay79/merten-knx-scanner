@@ -238,7 +238,7 @@ private fun ControlCard(
                             }
                             SmallPrint("Stopp kann im Stillstand einen kurzen Schritt auslösen.")
                         }
-                        ControlKind.POSITION, ControlKind.LEVEL, ControlKind.SETPOINT ->
+                        ControlKind.POSITION, ControlKind.LEVEL, ControlKind.SETPOINT, ControlKind.OFFSET ->
                             TargetEditor(item, requireNotNull(kind), enabled, state.connected, actions, inlineStop, movement == item)
                         null -> Unit
                     }
@@ -271,22 +271,40 @@ private fun RowScope.Direct(
     ) { Text(label) }
 }
 
+internal fun kelvin(tenths: Int): String =
+    String.format(Locale.GERMANY, if (tenths > 0) "+%.1f K" else "%.1f K", tenths / 10.0)
+
+/** Absolute limits for the offset editor, expressed in tenths of a degree. */
+internal fun ControlItem.offsetLimits(): IntRange? {
+    val reference = base ?: return null
+    val shift = current ?: return null
+    if (ControlKind.OFFSET !in options || reference !in 160..280 || reference % 5 != 0 ||
+        shift !in -30..30 || shift % 5 != 0 || reference + shift !in 160..280) return null
+    return maxOf(160, reference - 30)..minOf(280, reference + 30)
+}
+
 @Composable
 private fun TargetEditor(
     item: ControlItem, kind: ControlKind, enabled: Boolean, connected: Boolean,
     actions: ControlActions, stop: ControlItem?, primary: Boolean
 ) {
-    // A proposed value is local UI state. Bus updates never submit it or move a draft in progress.
-    val thermostat = kind == ControlKind.SETPOINT
-    val bounds = if (thermostat) 160..280 else 0..100
+    // Offset drafts expire when the original pair changes. Keep absolute commands independent of feedback.
+    val relative = kind == ControlKind.OFFSET
+    val thermostat = kind == ControlKind.SETPOINT || relative
+    val bounds = when {
+        relative -> item.offsetLimits() ?: return
+        thermostat -> 160..280
+        else -> 0..100
+    }
+    val base = if (relative) (item.base ?: return) else 0
     val step = if (thermostat) 5 else 1
     fun snap(value: Int) = ((value.toFloat() / step).roundToInt() * step).coerceIn(bounds)
     fun format(value: Int) = if (thermostat) String.format(Locale.GERMANY, "%.1f °C", value / 10.0) else "$value %"
     val address = item.assignment.address
-    var draft by remember(kind, connected) { mutableStateOf<Int?>(null) }
-    val target = draft ?: item.current?.let { snap(it) } ?: (bounds.first + bounds.last) / 2
+    var draft by remember(kind, connected, if (relative) item else null) { mutableStateOf<Int?>(null) }
+    val target = draft ?: item.current?.let { snap(it + base) } ?: (bounds.first + bounds.last) / 2
     val label = when (kind) {
-        ControlKind.SETPOINT -> "Solltemperatur"
+        ControlKind.SETPOINT, ControlKind.OFFSET -> "Solltemperatur"
         ControlKind.POSITION -> "Position"
         else -> "Helligkeit"
     }
@@ -297,7 +315,11 @@ private fun TargetEditor(
             modifier = Modifier.testTag("control.minus.$address").semantics { contentDescription = "$label verringern" },
             contentPadding = PaddingValues(8.dp)
         ) { Text("−") }
-        val targetText = if (draft != null) "Ziel · ${format(target)}" else "Wert wählen"
+        val targetText = when {
+            draft != null -> "Ziel · ${format(target)}"
+            relative -> format(target)
+            else -> "Wert wählen"
+        }
         Text(targetText, style = MaterialTheme.typography.titleMedium)
         OutlinedButton(
             onClick = { draft = target + step }, enabled = enabled && target < bounds.last,
@@ -307,7 +329,8 @@ private fun TargetEditor(
     }
     Slider(
         value = target.toFloat(), onValueChange = { draft = snap(it.roundToInt()) },
-        valueRange = bounds.first.toFloat()..bounds.last.toFloat(), steps = if (thermostat) 23 else 0,
+        valueRange = bounds.first.toFloat()..bounds.last.toFloat(),
+        steps = if (thermostat) (bounds.last - bounds.first) / step - 1 else 0,
         enabled = enabled,
         modifier = Modifier.testTag("control.slider.$address").semantics { contentDescription = "$label wählen" }
     )
@@ -317,10 +340,13 @@ private fun TargetEditor(
             enabled = enabled && draft != null,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("control.send.$address"),
             onClick = {
-                draft?.let { actions.send(item, it) }
+                draft?.let { actions.send(item, it - base) }
                 draft = null
             }
-        ) { Text(draft?.let { "${format(it)} senden" } ?: "Senden") }
+        ) {
+            val shift = if (relative) " · ${kelvin(target - base)}" else ""
+            Text(draft?.let { "${format(it)}$shift senden" } ?: "Senden")
+        }
     }
 }
 
@@ -356,6 +382,13 @@ internal fun ApprovalDialog(item: ControlItem, ip: String, onDismiss: () -> Unit
                 }
                 if (selected == ControlKind.SETPOINT) {
                     Text("Nur für absolute Solltemperaturen. Prüfe am Wandregler, ob die Adresse dem gewählten Sollwert folgt. Istwerte und relative Verschiebungen sind ungeeignet.")
+                }
+                if (selected == ControlKind.OFFSET) {
+                    val reference = item.base?.let { String.format(Locale.GERMANY, "%.1f °C", it / 10.0) }
+                    Text("Der Regler hat eine Verschiebung in Kelvin gesendet. Prüfe, ob er auf dieser Adresse auch Befehle annimmt.")
+                    if (reference != null) {
+                        Text("Erkannte Basis $reference · Bereich ±3 K in Schritten von 0,5 K. Prüfe Betriebsart und Basis am Wandregler vor dem Senden.")
+                    }
                 }
                 if (selected == ControlKind.STOP) {
                     Text("Im Stillstand kann der Befehl einen kurzen Schritt auslösen.")

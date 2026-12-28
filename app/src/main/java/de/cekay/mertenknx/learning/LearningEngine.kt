@@ -15,7 +15,9 @@ enum class FunctionType(val label: String) {
     SHUTTER("Rollladen auf/ab"),
     STOP("Stopp / Schritt"),
     POSITION("Position"),
-    OTHER("Sonstiges")
+    OTHER("Sonstiges"),
+    OFFSET("Sollwertverschiebung"),
+    HEAT("Heizstellwert")
 }
 
 data class LearningCandidate(val stats: GroupStats, val score: Int, val reason: String)
@@ -59,7 +61,10 @@ data class GroupStats(
     val inlineValue: Boolean,
     val lastSeenMs: Long = System.currentTimeMillis(),
     val maxInline: Int = if (inlineValue) payload.first() else 0,
-    val mixedEncoding: Boolean = false
+    val mixedEncoding: Boolean = false,
+    // Optional command corroborated by a new absolute report from the learned controller.
+    // The raw bytes, count and time remain solely those of the actual telegram.
+    val confirmedShift: Int? = null
 ) {
     // Limit temperature suggestions to a plausible building range. Other 2-byte
     // values, including the DPT 9 invalid value 0x7FFF, remain available as raw data.
@@ -101,6 +106,7 @@ data class GroupStats(
         .put("inlineValue", inlineValue)
         .put("maxInline", maxInline)
         .put("mixedEncoding", mixedEncoding)
+        .apply { confirmedShift?.let { put("confirmedShift", it) } }
 
     companion object {
         fun fromJson(json: JSONObject): GroupStats? = runCatching {
@@ -120,7 +126,8 @@ data class GroupStats(
                 inlineValue = inline,
                 lastSeenMs = json.getLong("lastSeenMs"),
                 maxInline = json.optInt("maxInline", if (inline) bytes.first() else 0),
-                mixedEncoding = json.optBoolean("mixedEncoding", false)
+                mixedEncoding = json.optBoolean("mixedEncoding", false),
+                confirmedShift = json.optInt("confirmedShift", Int.MIN_VALUE).takeIf { it in -30..30 && it % 5 == 0 }
             ).also {
                 require(validGroup(it.address) && it.count > 0 && it.writes in 0..it.count)
                 require(it.changes in 0 until it.count && it.lastSeenMs >= 0)
@@ -157,7 +164,8 @@ object LearningEngine {
             payload = telegram.payload.toList(),
             inlineValue = telegram.inlineValue,
             maxInline = maxOf(previous?.maxInline ?: 0, if (telegram.inlineValue) telegram.payload.first() else 0),
-            mixedEncoding = mixed
+            mixedEncoding = mixed,
+            confirmedShift = previous?.confirmedShift?.takeIf { !changed && previous.lastSource == telegram.sourceAddress }
         )
         return buildList(minOf(stats.size + 1, MAX_GROUPS)) {
             add(current)

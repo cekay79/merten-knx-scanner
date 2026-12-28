@@ -25,6 +25,10 @@ internal data class Inventory(
             .put("address", item.address).put("room", item.room)
             .put("name", item.name).put("type", item.type.name)
             .apply {
+                item.profile?.let { profile ->
+                    put("thermostat", JSONObject().put("source", profile.source)
+                        .put("target", profile.target).put("base", profile.base))
+                }
                 permissions[item.address]?.let { grant ->
                     put("controlKind", grant.kind.name)
                     put("controlGateway", grant.gatewayKey)
@@ -53,20 +57,29 @@ internal data class Inventory(
                 if (kind != null && key.isNotBlank()) {
                     permissions[item.getString("address")] = Permission(key, kind)
                 }
-                Assignment(item.getString("address"), item.getString("room"), item.getString("name"),
-                    FunctionType.valueOf(item.getString("type")))
+                val type = FunctionType.valueOf(item.getString("type"))
+                val address = item.getString("address")
+                val profile = item.optJSONObject("thermostat")?.takeIf { type == FunctionType.OFFSET }?.let {
+                    ThermostatProfile(it.optString("source"), it.optString("target"), it.optInt("base"))
+                        .takeIf { value -> value.validFor(address) }
+                }
+                Assignment(address, item.getString("room"), item.getString("name"), type, profile)
             }
             // A damaged record must never reactivate a grant when the address reappears.
             // Discard ambiguous rows as well, so each UI key still identifies one mapping.
             val byAddress = groups.groupBy { it.address }.mapNotNull { it.value.singleOrNull() }
                 .associateBy { it.address }
             val unique = assigned.groupBy { it.address }.mapNotNull { it.value.singleOrNull() }
+            val bindings = decodeBindings(root, unique)
+            val snapshot = LearningState(groups = byAddress.values.toList(), assignments = unique, bindings = bindings)
             val valid = unique.mapNotNull { item ->
+                if (item.type == FunctionType.OFFSET && snapshot.checkedBase(item) == null) return@mapNotNull null
+                if (unique.any { it.profile?.target == item.address }) return@mapNotNull null
                 val grant = permissions[item.address] ?: return@mapNotNull null
                 if (ControlPolicy.compatible(item, byAddress[item.address]) != grant.kind) return@mapNotNull null
                 item.address to grant
             }.toMap()
-            return Inventory(byAddress.values.toList(), unique, valid, decodeBindings(root, unique))
+            return Inventory(snapshot.groups, unique, valid, bindings)
         }
 
         private fun decodeBindings(root: JSONObject, assignments: List<Assignment>): List<RoomBinding> {
