@@ -41,7 +41,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -103,6 +102,7 @@ import de.cekay.mertenknx.knx.KnxInventoryRepository
 import de.cekay.mertenknx.knx.LocalLanSnapshot
 import de.cekay.mertenknx.knx.MertenMatchTier
 import de.cekay.mertenknx.knx.NetworkEnvironmentInspector
+import de.cekay.mertenknx.logging.BusLogCounts
 import de.cekay.mertenknx.logging.DebugLogEntry
 import de.cekay.mertenknx.logging.LogLevel
 import de.cekay.mertenknx.logging.RemoteDebugLogger
@@ -159,6 +159,9 @@ fun MertenKnxScreen(
         scope.launch { snackbarHostState.showSnackbar(toastMessage) }
     }
 
+    LogExportHost(vm.exports) { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -293,6 +296,10 @@ fun MertenKnxScreen(
                 onStartMonitor = { vm.startBusMonitor() },
                 onStopMonitor = { vm.stopBusMonitor() },
                 onClearTelegrams = { vm.clearTelegrams() },
+                counts = vm.bus.logCounts.collectAsStateWithLifecycle().value,
+                canMark = learning.active && learning.connected && !learning.loading,
+                onMark = vm.bus::mark,
+                onExport = { vm.exports.showBus(vm.bus.busLog()) },
                 onTriggerScan = {
                     selectedTab = 0
                     vm.startAutomaticScan()
@@ -355,6 +362,7 @@ fun MertenKnxScreen(
                     GoogleAuthHelper.signOut()
                     scope.launch { snackbarHostState.showSnackbar("Abgemeldet") }
                 },
+                onExportLogs = { vm.exports.showDiagnostics(logs) },
                 onCopyLogs = {
                     copyToClipboard(
                         "Merten KNX Logs",
@@ -1010,148 +1018,134 @@ private fun BusMonitorTabContent(
     onStartMonitor: () -> Unit,
     onStopMonitor: () -> Unit,
     onClearTelegrams: () -> Unit,
+    counts: BusLogCounts,
+    canMark: Boolean,
+    onMark: (Boolean) -> Unit,
+    onExport: () -> Unit,
     onTriggerScan: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp)
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Live KNX Bus-Monitor",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Surface(
-                        color = Color(0xFF10B981).copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(6.dp)
+        item("monitor") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "🔒 100% READ-ONLY",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF10B981),
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            text = "Live-Bus",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = uiState.busMonitorStatus,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (uiState.devices.isEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    FilledTonalButton(onClick = onTriggerScan, modifier = Modifier.fillMaxWidth()) {
-                        Text("Zuerst Merten KNX Gateway im Netzwerk suchen")
-                    }
-                } else {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        uiState.devices.forEach { dev ->
-                            val isSelected = uiState.selectedMonitorDevice?.id == dev.id
-                            AssistChip(
-                                onClick = { onSelectDevice(dev) },
-                                enabled = !uiState.isBusMonitorRunning,
-                                label = {
-                                    Text(
-                                        "${dev.friendlyName} (${dev.ipAddress})",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    }
-                                )
+                        Surface(
+                            color = Color(0xFF10B981).copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "Nur lesen",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF10B981),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (uiState.isBusMonitorRunning) {
-                            Button(
-                                onClick = onStopMonitor,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.error
-                                ),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Monitor trennen")
-                            }
-                        } else {
-                            Button(
-                                onClick = onStartMonitor,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Bus-Monitor starten")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = uiState.busMonitorStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (uiState.devices.isEmpty() && !uiState.isBusMonitorRunning) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FilledTonalButton(onClick = onTriggerScan, modifier = Modifier.fillMaxWidth()) {
+                            Text("Zuerst Merten KNX Gateway im Netzwerk suchen")
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            uiState.devices.forEach { dev ->
+                                val isSelected = uiState.selectedMonitorDevice?.id == dev.id
+                                AssistChip(
+                                    onClick = { onSelectDevice(dev) },
+                                    enabled = !uiState.isBusMonitorRunning,
+                                    label = {
+                                        Text(
+                                            "${dev.friendlyName} (${dev.ipAddress})",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        }
+                                    )
+                                )
                             }
                         }
 
-                        if (uiState.telegrams.isNotEmpty()) {
-                            OutlinedButton(onClick = onClearTelegrams) {
-                                Icon(Icons.Default.Delete, contentDescription = "Leeren", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (uiState.isBusMonitorRunning) {
+                                Button(
+                                    onClick = onStopMonitor,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Monitor trennen")
+                                }
+                            } else {
+                                Button(
+                                    onClick = onStartMonitor,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Bus-Monitor starten")
+                                }
                             }
                         }
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
+        item("buslog") {
+            BusLogPanel(counts, canMark, onMark, onExport, onClearTelegrams)
+        }
         if (uiState.telegrams.isEmpty()) {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            item("empty") {
                 Text(
                     text = if (uiState.isBusMonitorRunning) {
-                        "Warte auf KNX-Telegramme vom Bus... Drücke jetzt z. B. einen Merten-Wandtaster oder warte auf ein Temperatur-Telegramm."
+                        "Warte auf Telegramme. Betätige zum Test einen Wandtaster."
                     } else {
-                        "Starte den Read-Only Bus-Monitor, um Live-Gruppentelegramme (z. B. Merten Taster, Dimmer, Jalousien & Raumthermostate) in Echtzeit zu sehen. Der Live-Bus sendet keine Schreibbefehle."
+                        "Der Live-Bus empfängt auch Telegramme aus beiden Lernmodi."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(uiState.telegrams, key = { it.id }) { tg ->
-                    TelegramRowCard(tg)
-                }
-            }
+            items(uiState.telegrams, key = { it.id }) { tg -> TelegramRowCard(tg) }
         }
     }
 }
@@ -1203,6 +1197,7 @@ private fun TelegramRowCard(tg: KnxBusTelegram) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OtaAndCloudTabContent(
     modifier: Modifier,
@@ -1217,6 +1212,7 @@ private fun OtaAndCloudTabContent(
     onInstallOta: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onGoogleSignOut: () -> Unit,
+    onExportLogs: () -> Unit,
     onCopyLogs: () -> Unit,
     onClearLogs: () -> Unit
 ) {
@@ -1344,31 +1340,21 @@ private fun OtaAndCloudTabContent(
             }
         }
 
-        // 3. Live Debug Console Header
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Diagnose-Protokoll (${logs.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onCopyLogs,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("📋 Kopieren", style = MaterialTheme.typography.labelSmall)
+                Text("Für Temperaturtests unter „Live-Bus“ das Busprotokoll exportieren.",
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(onClick = onExportLogs, enabled = logs.isNotEmpty()) {
+                        Text("Datei exportieren")
                     }
-                    OutlinedButton(
-                        onClick = onClearLogs,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("Leeren", style = MaterialTheme.typography.labelSmall)
-                    }
+                    OutlinedButton(onClick = onCopyLogs) { Text("Kopieren") }
+                    OutlinedButton(onClick = onClearLogs) { Text("Leeren") }
                 }
             }
         }

@@ -11,6 +11,7 @@ import de.cekay.mertenknx.control.controlKey
 import de.cekay.mertenknx.control.matches
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
+import de.cekay.mertenknx.logging.BusLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -64,7 +65,19 @@ internal class LearningSession {
     private val recent = MutableStateFlow<List<KnxBusTelegram>>(emptyList())
     val telegrams = recent.asStateFlow()
 
-    fun clearTelegrams() { recent.value = emptyList() }
+    private val trace = BusLog()
+    val logCounts = trace.counts
+
+    fun busLogSnapshot() = trace.snapshot()
+
+    fun mark(increase: Boolean, now: Long) {
+        if (data.active && data.connected && !data.loading && now < until) trace.mark(increase)
+    }
+
+    fun clearTelegrams() {
+        recent.value = emptyList()
+        trace.clear()
+    }
 
     fun select(device: DiscoveredKnxDevice) {
         if (data.active) return
@@ -130,6 +143,7 @@ internal class LearningSession {
 
     fun accept(tg: KnxBusTelegram, now: Long) {
         if (!data.connected || data.loading || now >= until) return
+        trace.record(tg)
         recent.value = (listOf(tg) + recent.value).take(120)
         if (captureUntil != 0L && now >= captureUntil) finishCapture()
         if (captureUntil != 0L) {

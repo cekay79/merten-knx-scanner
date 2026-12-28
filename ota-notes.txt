@@ -1,1 +1,1 @@
-Neu unter „Bedienen“ – Kompaktliste mit acht Lichtschaltern und sechs Temperaturreglern. Raumnamen oder + antippen und eine gespeicherte Zuordnung auswählen. Weitere Geräte findest du unter ⋮ → Alle Funktionen.
+Live-Bus → Datei exportieren speichert oder teilt das Busprotokoll als Textdatei. Vor dem Verstellen am Wandregler mit „Marke +“ oder „Marke −“ den Zeitpunkt festhalten. Die Marken senden keine Befehle.

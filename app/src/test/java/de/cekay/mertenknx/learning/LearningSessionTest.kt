@@ -3,6 +3,7 @@ package de.cekay.mertenknx.learning
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
 import de.cekay.mertenknx.knx.MertenMatchTier
+import de.cekay.mertenknx.logging.BusLogCounts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +56,7 @@ class LearningSessionTest {
         assertEquals(2, state.groups.single().count)
         assertTrue(state.assignments.isEmpty())
         assertEquals(4, session.telegrams.value.size)
+        assertEquals(4, session.busLogSnapshot().counts.telegrams)
     }
 
     @Test
@@ -162,11 +164,57 @@ class LearningSessionTest {
     }
 
     @Test
+    fun `trace accepts marks and telegrams only while ready connected and before expiry`() {
+        val session = LearningSession()
+        session.select(gateway)
+        session.begin(SessionMode.GUIDED, deadline = 600_000, now = 0)
+        session.connection("Verbunden", true)
+        session.mark(true, 100)
+        session.accept(event, 200)
+        session.loaded(Inventory())
+        session.connection("Offline", false)
+        session.mark(true, 300)
+        session.accept(event, 400)
+        assertEquals(BusLogCounts(), session.logCounts.value)
+
+        session.connection("Verbunden", true)
+        session.mark(false, 599_998)
+        session.accept(second, 599_999)
+        session.mark(true, 600_000)
+        session.accept(event, 600_000)
+        assertEquals(BusLogCounts(telegrams = 1, markers = 1), session.logCounts.value)
+        val text = session.busLogSnapshot().text("test")
+        assertTrue(text.contains("Marke Regler −"))
+        assertFalse(text.contains(lamp.address))
+        assertEquals(Inventory(), session.snapshot())
+    }
+
+    @Test
+    fun `trace remains exportable after stop and clearing it preserves learned data`() {
+        val session = session(SessionMode.PASSIVE)
+        session.mark(true, 100)
+        session.accept(event, 200)
+        session.save(lamp)
+        val learned = session.snapshot()
+        session.end("Gestoppt")
+        session.mark(false, 300)
+        session.accept(second, 400)
+        assertEquals(BusLogCounts(telegrams = 1, markers = 1), session.busLogSnapshot().counts)
+
+        session.clearTelegrams()
+        assertEquals(BusLogCounts(), session.logCounts.value)
+        assertFalse(session.busLogSnapshot().text("test").contains(event.rawHex))
+        assertTrue(session.telegrams.value.isEmpty())
+        assertEquals(learned, session.snapshot())
+    }
+
+    @Test
     fun `active gateway is locked and a different gateway has no previous observations`() {
         val session = session(SessionMode.GUIDED)
         val other = gateway.copy(id = "second", ipAddress = "192.168.1.11")
         session.record(1_000)
         session.accept(event, 2_000)
+        session.mark(true, 2_100)
         session.select(other)
         assertEquals(gateway, session.state.value.gateway)
         session.finishCapture()
@@ -174,21 +222,27 @@ class LearningSessionTest {
         session.end("Gestoppt")
         session.select(gateway.copy(ipAddress = "192.168.1.20"))
         assertEquals(lamp, session.state.value.assignments.single())
+        assertEquals(BusLogCounts(telegrams = 1, markers = 1), session.logCounts.value)
         session.select(other)
         val state = session.state.value
         assertTrue(state.loading)
         assertNull(state.draft)
         assertTrue(state.candidates.isEmpty())
         assertTrue(session.telegrams.value.isEmpty())
+        assertEquals(BusLogCounts(), session.busLogSnapshot().counts)
         assertEquals(Inventory(), session.snapshot())
     }
 
     @Test
     fun `live monitor retains a bounded recent view without passive learning`() {
         val session = session(SessionMode.LIVE)
+        session.accept(second, 0)
         repeat(130) { session.accept(event.copy(id = it.toString()), it.toLong()) }
         assertEquals(120, session.telegrams.value.size)
         assertEquals("129", session.telegrams.value.first().id)
+        val trace = session.busLogSnapshot()
+        assertEquals(131, trace.counts.telegrams)
+        assertTrue(trace.text("test").contains(second.destinationAddress))
         assertEquals(Inventory(), session.snapshot())
         session.clearTelegrams()
         assertTrue(session.telegrams.value.isEmpty())
