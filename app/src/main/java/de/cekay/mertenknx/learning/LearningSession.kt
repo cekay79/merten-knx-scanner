@@ -3,7 +3,12 @@ package de.cekay.mertenknx.learning
 import de.cekay.mertenknx.control.ControlItem
 import de.cekay.mertenknx.control.ControlKind
 import de.cekay.mertenknx.control.ControlPolicy
+import de.cekay.mertenknx.control.HomeRoom
 import de.cekay.mertenknx.control.Permission
+import de.cekay.mertenknx.control.RoomBinding
+import de.cekay.mertenknx.control.RoomSlot
+import de.cekay.mertenknx.control.controlKey
+import de.cekay.mertenknx.control.matches
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +35,8 @@ data class LearningState(
     val candidates: List<LearningCandidate> = emptyList(),
     val error: String? = null,
     val storageError: String? = null,
-    val loading: Boolean = false
+    val loading: Boolean = false,
+    val bindings: List<RoomBinding> = emptyList()
 )
 
 interface LearningActions {
@@ -73,7 +79,7 @@ internal class LearningSession {
 
     fun loaded(inventory: Inventory) {
         data = data.copy(groups = inventory.groups, assignments = inventory.assignments,
-            permissions = inventory.permissions, loading = false)
+            permissions = inventory.permissions, bindings = inventory.bindings, loading = false)
     }
 
     fun storageError(message: String?) { data = data.copy(storageError = message) }
@@ -172,6 +178,22 @@ internal class LearningSession {
         return true
     }
 
+    fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean {
+        if (data.active || data.loading || data.gateway?.controlKey() != gatewayKey) return false
+        if (!room.climate && slot != RoomSlot.LIGHT) return false
+        val remaining = data.bindings.filterNot { it.room == room && it.slot == slot }
+        val updated = if (item == null) remaining else {
+            val address = item.assignment.address
+            if (item.gatewayKey != gatewayKey || remaining.any { it.address == address }) return false
+            val assignment = data.assignments.singleOrNull { it.address == address } ?: return false
+            val binding = RoomBinding(room, slot, address)
+            if (assignment != item.assignment || !binding.matches(assignment)) return false
+            remaining + binding
+        }
+        data = data.copy(bindings = updated, error = null)
+        return true
+    }
+
     fun tick(now: Long): Boolean {
         if (!data.active || now >= until) return false
         if (captureUntil != 0L && now >= captureUntil) finishCapture()
@@ -191,13 +213,16 @@ internal class LearningSession {
         if (!known) return error("Diese Gruppenadresse ist hier nicht mehr verfügbar.")
         if (item.room.isBlank() || item.name.isBlank()) return error("Bitte Raum und Namen angeben.")
         val cleaned = item.copy(room = item.room.trim().take(80), name = item.name.trim().take(80))
+        val unchanged = data.assignments.singleOrNull { it.address == item.address } == cleaned
         data = data.copy(assignments = listOf(cleaned) + data.assignments.filterNot { it.address == item.address },
-            permissions = if (cleaned in data.assignments) data.permissions else data.permissions - item.address,
+            permissions = if (unchanged) data.permissions else data.permissions - item.address,
+            bindings = if (unchanged) data.bindings else data.bindings.filterNot { it.address == item.address },
             error = null)
     }
 
     fun remove(address: String) {
         data = data.copy(assignments = data.assignments.filterNot { it.address == address },
+            bindings = data.bindings.filterNot { it.address == address },
             permissions = data.permissions - address, error = null)
     }
 

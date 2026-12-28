@@ -1,0 +1,137 @@
+package de.cekay.mertenknx.control
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import de.cekay.mertenknx.knx.DiscoveredKnxDevice
+import de.cekay.mertenknx.knx.MertenMatchTier
+import de.cekay.mertenknx.learning.Assignment
+import de.cekay.mertenknx.ui.RoomDashboard
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class RoomDashboardTest {
+    @get:Rule val ui = createComposeRule()
+
+    private val gateway = DiscoveredKnxDevice(
+        id = "kitchen", ipAddress = "192.168.10.2", friendlyName = "Test",
+        individualAddress = "1.1.0", topologyRole = "", knxMedium = "",
+        serialNumberHex = "", knxManufacturerCode = null, macAddress = "", multicastAddress = "",
+        projectInstallationId = 0, programmingModeActive = false, vendorName = "", detectedModelHint = "",
+        matchTier = MertenMatchTier.STANDARD_KNX_GATEWAY
+    )
+    private val room = HomeRoom.KITCHEN
+    private fun item(slot: RoomSlot, address: String, kind: ControlKind?, current: Int) = ControlItem(
+        Assignment(address, "Kochbereich", slot.label, slot.type), listOfNotNull(kind),
+        null, null, null, null, current, gateway.controlKey())
+    private val lamp = item(RoomSlot.LIGHT, "1/1/1", ControlKind.SWITCH, 0)
+    private val sensor = item(RoomSlot.ACTUAL, "1/1/2", null, 208)
+    private val temp = item(RoomSlot.TARGET, "1/1/3", ControlKind.SETPOINT, 210)
+    private var state by mutableStateOf(ControlState(gateway = gateway, items = listOf(lamp, sensor, temp)))
+    private val sends = mutableListOf<Pair<String, Int>>()
+
+    private val fake = object : DashboardActions {
+        override fun select(device: DiscoveredKnxDevice) { error("Unexpected selection") }
+        override fun connect() { state = state.copy(active = true, connected = true) }
+        override fun disconnect() { state = state.copy(active = false, connected = false) }
+        override fun approve(item: ControlItem, kind: ControlKind?) {
+            state = state.copy(items = state.items.map { if (it == item) item.copy(approved = kind) else it })
+        }
+        override fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean {
+            assertEquals(gateway.controlKey(), gatewayKey)
+            val others = state.bindings.filterNot { it.room == room && it.slot == slot }
+            state = state.copy(bindings = if (item == null) others
+                else others + RoomBinding(room, slot, item.assignment.address))
+            return true
+        }
+        override fun send(item: ControlItem, value: Int) { error("Room controls must check their bindings") }
+        override fun sendBound(room: HomeRoom, slot: RoomSlot, item: ControlItem, value: Int) {
+            assertEquals(item, state.linked(room, slot))
+            sends += item.assignment.address to value
+        }
+    }
+
+    private fun show() = ui.setContent {
+        MaterialTheme { RoomDashboard(Modifier, listOf(gateway), state, fake) { error("Unexpected learning") } }
+    }
+    private fun node(tag: String) = ui.onNodeWithTag(tag)
+    private fun tap(tag: String) = node(tag).performScrollTo().performClick()
+
+    @Test
+    fun selectExistingLightApproveAndUnlinkWithoutErasingSourceOrGrant() {
+        show()
+        HomeRoom.entries.forEach {
+            node("home.setup.$it").assertExists()
+            node("home.light.$it").assertExists()
+            if (it.climate) node("home.target.$it").assertExists()
+            else node("home.target.$it").assertDoesNotExist()
+        }
+        tap("home.light.KITCHEN")
+        node("binding.pick.1/1/2").assertDoesNotExist()
+        node("binding.pick.1/1/1").performClick()
+        ui.runOnIdle {
+            assertNull(state.linked(room, RoomSlot.LIGHT)?.approved)
+            assertEquals(1, state.bindings.size)
+            assertTrue(sends.isEmpty())
+        }
+        tap("binding.review.LIGHT")
+        node("control.confirm.1/1/1").performClick()
+        node("binding.done").performClick()
+        node("home.light.KITCHEN").assertIsNotEnabled()
+        node("home.connect").performClick()
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+        tap("home.light.KITCHEN")
+        tap("home.setup.KITCHEN")
+        tap("binding.clear.LIGHT")
+        node("binding.done").performClick()
+        tap("home.setup.HALL_1")
+        node("binding.slot.LIGHT").assertExists()
+        node("binding.slot.ACTUAL").assertDoesNotExist()
+        node("binding.slot.TARGET").assertDoesNotExist()
+        node("binding.done").performClick()
+        ui.runOnIdle {
+            assertEquals(listOf("1/1/1" to 1), sends)
+            assertTrue(state.bindings.isEmpty())
+            assertEquals(ControlKind.SWITCH, state.items.first().approved)
+        }
+    }
+
+    @Test
+    fun sensorIsReadOnlyAndTargetNeedsExplicitSubmit() {
+        fake.bind(room, RoomSlot.ACTUAL, sensor, gateway.controlKey())
+        fake.bind(room, RoomSlot.TARGET, temp, gateway.controlKey())
+        fake.approve(temp, ControlKind.SETPOINT)
+        fake.connect()
+        show()
+        node("home.actual.KITCHEN").assertTextEquals("20,8°C")
+        tap("home.plus.KITCHEN")
+        node("home.value.KITCHEN").assertTextEquals("21,5°")
+        tap("home.cancel.KITCHEN")
+        node("home.value.KITCHEN").assertTextEquals("21,0°")
+        tap("home.minus.KITCHEN")
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+        tap("home.send.KITCHEN")
+        node("home.send.KITCHEN").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals(listOf("1/1/3" to 205), sends)
+            state = state.copy(busyAddress = "1/1/3")
+        }
+        node("home.minus.KITCHEN").assertIsNotEnabled()
+        ui.runOnIdle { state = state.copy(busyAddress = null) }
+        tap("home.plus.KITCHEN")
+        node("home.disconnect").performClick()
+        node("home.connect").performClick()
+        node("home.send.KITCHEN").assertDoesNotExist()
+        node("home.menu").performClick()
+        node("home.details").performClick()
+        node("dashboard.back").performClick()
+        node("home.actual.KITCHEN").assertExists()
+        ui.runOnIdle { assertEquals(1, sends.size) }
+    }
+}

@@ -10,10 +10,21 @@ Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine loka
 4. Eine bekannte private Geräteadresse kann unter **+ KNX-IP** zusätzlich geprüft werden. **Heimrouter** bezeichnet den Router des Heimnetzes. Die App richtet keine Routen ein und ändert keine Adressen.
 5. Mit **Tunnel-Test** lässt sich die direkte Erreichbarkeit gesondert prüfen. Bei fehlendem Rückweg die Netzkonfiguration prüfen lassen. Eine Antwort über die Gruppe allein beweist keine nutzbare Tunnelverbindung.
 
-## Bedienen ab 1.3
+## Kompaktliste ab 1.4
+
+**Bedienen** zeigt Küche, Wohnzimmer, Gäste-WC, Bad, Schlafzimmer, Arbeitszimmer und zwei Flure. Auf breiten Displays stehen je vier Räume nebeneinander in zwei Spalten. Beide Flure haben nur einen Lichtschalter. Über **⋮ → Alle Funktionen** bleiben Dimmer, Rollläden und die vollständige Liste aller Zuordnungen erreichbar.
+
+1. Unter **Lernen** eine beobachtete Gruppenadresse zuordnen und speichern. Für die Kompaktliste sind die Funktionstypen **Licht schalten**, **Temperatur** (Istwert) und **Solltemperatur** (absoluter Sollwert) vorgesehen. Anschließend die Lesesitzung beenden.
+2. Unter **Bedienen** auf einen Raumnamen tippen und **Licht**, **Isttemperatur** oder **Solltemperatur** auswählen. Das Plus im Licht- oder Sollwertfeld öffnet die passende Auswahl direkt. Gleiche Raumnamen stehen oben. Auch anders benannte Zuordnungen lassen sich auswählen. Ein Tipp auf den Eintrag mit Name und Gruppenadresse stellt die Verknüpfung her. Bereits belegte Adressen sind gekennzeichnet.
+3. Unter **Freigeben** die Schreibadresse prüfen und separat bestätigen, falls sie noch gesperrt ist. Eine bereits vorhandene Freigabe gehört zur Adresse und gilt auch in der Kompaktliste. Isttemperaturen sind ausschließlich Messwerte.
+4. Über **Verbinden** den Tunnel öffnen. Ein Tipp auf den freigegebenen Lichtschalter sendet direkt. Mit **−** und **+** einen Sollwert in 0,5-Grad-Schritten von 16 bis 28 °C wählen und mit **Senden** bestätigen. Das Kreuz verwirft den Entwurf. Die Anzeige zeigt den letzten Buswert. Ein Stern markiert den zuletzt bestätigten Befehl, bis eine neue Beobachtung über diese Adresse eintrifft oder die Verbindung endet. Die tatsächliche Wirkung am Gerät kann abweichen.
+
+**Ändern** verknüpft eine andere gelernte Adresse. **Lösen** entfernt nur den Platz in der Kompaktliste. Die gelernte Funktion und ihre Schreibfreigabe bleiben unter **Alle Funktionen** bestehen. Zum Sperren einer Adresse **Freigabe ändern → Freigabe widerrufen** wählen. Änderungen an der ursprünglichen Zuordnung unter **Lernen** lösen die betroffene Verknüpfung und widerrufen die Freigabe. Die Liste wird lokal je Gateway gespeichert. Alte Daten werden ohne automatische Raumbelegung übernommen.
+
+## Alle Funktionen ab 1.3
 
 1. Unter **Lernen** eine Gruppenadresse beobachten und mit Raum, Name und Funktion speichern. Befehlsadressen durch gezieltes Betätigen des Wandtasters prüfen. Eine Rückmeldung des Aktors kann ebenfalls wie ein Schreibtelegramm aussehen. Die App kann diese Rollen ohne Projektdatei nicht sicher unterscheiden.
-2. Die Lesesitzung beenden und **Bedienen** öffnen. Bereits gespeicherte Zuordnungen aus 1.2 bleiben erhalten und starten gesperrt. Die Raumfilter zeigen zusammengehörige Bedienfelder. Für Fahrt, Stopp und Position denselben Raum und Namen mit jeweils einer eigenen Adresse verwenden.
+2. Die Lesesitzung beenden und **Bedienen** öffnen. Bereits gespeicherte Zuordnungen aus 1.2 bleiben erhalten und starten gesperrt. Die Raumfilter unter **⋮ → Alle Funktionen** zeigen zusammengehörige Bedienfelder. Für Fahrt, Stopp und Position denselben Raum und Namen mit jeweils einer eigenen Adresse verwenden.
 3. **Freigeben** öffnet die Prüfung von Adresse, Gateway und Datenpunkttyp. Nur geprüfte Befehlsadressen freigeben. Unbekannte Typen, widersprüchliche Datenlängen, Messwerte und Adressen ohne beobachtetes Schreibtelegramm bleiben gesperrt. Die Freigabe lässt sich widerrufen. Änderungen der Zuordnung, Entfernen oder Löschen der zugehörigen Beobachtung heben sie auf.
 4. Über **Verbinden** den lokalen Tunnel öffnen. Erst die Bedienknöpfe lösen echte Gruppenbefehle aus. Bei Schiebereglern und Sollwerten erst den Wert wählen, dann **Senden** drücken. Das Öffnen eines Raums, Freigeben oder Verbinden sendet keine Gruppenwerte.
 

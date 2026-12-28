@@ -58,21 +58,32 @@ class RoomControllerTest {
                     controller.setVisible(true)
                     controller.connect()
                     val locked = controller.state.first { it.connected }.items.single()
-                    controller.send(locked, 1)
+                    val kitchen = HomeRoom.KITCHEN
+                    val light = RoomSlot.LIGHT
+                    assertTrue(controller.bind(kitchen, light, locked, gateway.controlKey()))
+                    controller.sendBound(kitchen, light, locked, 1)
                     controller.approve(locked, ControlKind.SWITCH)
                     val unlocked = controller.state.first { it.items.single().approved != null }.items.single()
                     assertTrue(frames.isEmpty())
-                    controller.send(unlocked, 1)
-                    controller.send(unlocked, 0)
+                    controller.sendBound(HomeRoom.LIVING, light, unlocked, 1)
+                    controller.sendBound(kitchen, RoomSlot.ACTUAL, unlocked, 1)
+                    assertTrue(controller.bind(kitchen, light, null, gateway.controlKey()))
+                    controller.sendBound(kitchen, light, unlocked, 0)
+                    assertTrue(controller.bind(kitchen, light, unlocked, gateway.controlKey()))
+                    assertTrue(frames.isEmpty())
+                    controller.sendBound(kitchen, light, unlocked, 1)
+                    controller.sendBound(kitchen, light, unlocked, 0)
                     controller.state.first { it.message?.contains("bestätigt") == true }
                     assertEquals(1, frames.size)
                     assertEquals("06 10 04 20 00 15 04 05 00 00 11 00 BC E0 00 00 0A 03 01 00 81",
                         KnxProtocolParser.toHexString(frames.single()))
                     // Do not display a physical state that the actuator never reported.
                     assertEquals(0, controller.state.value.items.single().current)
+                    assertEquals(1, controller.state.value.lastCommands[address])
                     controller.setVisible(false)
                     controller.state.first { !it.active }
-                    controller.send(unlocked, 1)
+                    assertTrue(controller.state.value.lastCommands.isEmpty())
+                    controller.sendBound(kitchen, light, unlocked, 1)
                     controller.setVisible(true)
                     controller.connect()
                     controller.state.first { it.connected }

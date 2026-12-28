@@ -162,7 +162,7 @@ fun MertenKnxScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
+            if (selectedTab != 4) TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 ),
@@ -313,7 +313,7 @@ fun MertenKnxScreen(
                         vm.controls.setVisible(false)
                     }
                 }
-                ControlScreen(
+                RoomDashboard(
                     modifier = Modifier.padding(innerPadding),
                     devices = uiState.devices,
                     state = controlState,
