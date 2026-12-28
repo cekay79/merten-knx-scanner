@@ -1,10 +1,10 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4.0",
-  "title": "Build #5 (v1.4.0)",
-  "notes": "Neu unter „Bedienen“ – Kompaktliste mit acht Lichtschaltern und sechs Temperaturreglern. Raumnamen oder + antippen und eine gespeicherte Zuordnung auswählen. Weitere Geräte findest du unter ⋮ → Alle Funktionen.",
+  "versionCode": 6,
+  "versionName": "1.5.0",
+  "title": "Build #6 (v1.5.0)",
+  "notes": "Live-Bus → Datei exportieren speichert oder teilt das Busprotokoll als Textdatei. Vor dem Verstellen am Wandregler mit „Marke +“ oder „Marke −“ den Zeitpunkt festhalten. Die Marken senden keine Befehle.",
   "apkFileName": "merten-knx-scanner.apk",
-  "apkSizeBytes": 2786237,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=5",
-  "publishedAt": "2026-12-28T10:51:39Z"
+  "apkSizeBytes": 2802669,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=6",
+  "publishedAt": "2026-12-28T14:11:49Z"
 }
