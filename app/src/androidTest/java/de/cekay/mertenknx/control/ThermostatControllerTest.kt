@@ -119,6 +119,25 @@ class ThermostatControllerTest {
                     assertEquals(215, timeout.linked(room, RoomSlot.TARGET)?.current)
                     assertEquals(-5, timeout.linked(room, RoomSlot.OFFSET)?.current)
                     assertTrue(timeout.lastCommands.isEmpty())
+                    assertTrue(frames.tryReceive().isFailure)
+                    // Explicit new tap. Only an absolute response follows. A later
+                    // offset-only update must not turn a metadata change into a reading.
+                    controller.sendBound(room, RoomSlot.OFFSET, requireNotNull(timeout.linked(room, RoomSlot.OFFSET)), -15)
+                    frames.receive()
+                    reports.send(report("2A 03 00 80 0C 01"))
+                    val targetOnly = controller.state.first {
+                        it.busyAddress == null && it.message.orEmpty().contains("20,5 °C vom Regler gemeldet")
+                    }
+                    assertEquals(205, targetOnly.linked(room, RoomSlot.TARGET)?.current)
+                    assertEquals(-15, targetOnly.linked(room, RoomSlot.OFFSET)?.current)
+                    controller.sendBound(room, RoomSlot.OFFSET, requireNotNull(targetOnly.linked(room, RoomSlot.OFFSET)), -10)
+                    frames.receive()
+                    reports.send(report("2B 03 00 80 87 9C"))
+                    val noTarget = controller.state.first {
+                        it.busyAddress == null && it.message.orEmpty().contains("Keine Sollwertmeldung")
+                    }
+                    assertEquals(205, noTarget.linked(room, RoomSlot.TARGET)?.current)
+                    assertNull(noTarget.linked(room, RoomSlot.OFFSET)?.base)
                     controller.disconnect()
                     assertTrue(frames.tryReceive().isFailure)
                 }

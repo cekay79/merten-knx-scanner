@@ -49,7 +49,12 @@ internal class RoomController(
         get() = connection.value
         set(value) { connection.value = value }
 
-    val state = combine(bus.state, connection) { data, session ->
+    // combine may queue a previous bus snapshot behind a newer connection
+    // notification. Sample both current values together on the main dispatcher
+    // so a completed send and the regulator reading always describe the same state.
+    val state = combine(bus.state, connection) { _, _ ->
+        val data = bus.state.value
+        val session = current
         ControlState(
             gateway = data.gateway,
             active = session.device != null,
@@ -233,11 +238,13 @@ internal class RoomController(
         owner: KnxControlLink, item: ControlItem, value: Int, before: LearningState
     ): String {
         val profile = requireNotNull(item.assignment.profile)
-        val previous = before.groups.singleOrNull { it.address == profile.target }
+        // An update to the offset can invalidate derived metadata on a target.
+        // Only a higher telegram count establishes that a fresh reading arrived.
+        val previous = before.groups.single { it.address == profile.target }.count
         val state = withTimeoutOrNull(3_000L) {
             bus.state.first { snapshot ->
                 link !== owner || !sameGateway(snapshot, current.device) || snapshot.groups.any {
-                    it.address == profile.target && it !== previous && it.lastSource == profile.source &&
+                    it.address == profile.target && it.count > previous && it.lastSource == profile.source &&
                         it.halfDegrees(160..280) != null
                 }
             }
