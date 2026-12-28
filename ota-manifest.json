@@ -1,10 +1,10 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5.0",
-  "title": "Build #6 (v1.5.0)",
-  "notes": "Live-Bus → Datei exportieren speichert oder teilt das Busprotokoll als Textdatei. Vor dem Verstellen am Wandregler mit „Marke +“ oder „Marke −“ den Zeitpunkt festhalten. Die Marken senden keine Befehle.",
+  "versionCode": 7,
+  "versionName": "1.6.0",
+  "title": "Build #7 (v1.6.0)",
+  "notes": "Lernen → 24 h mithören. Am Regler drei verschiedene Sollwerte einstellen, dann zurückstellen und Sitzung beenden. Unter „Raum zuordnen“ die erkannten Adressen prüfen. Die Kompaktliste unterstützt die Sollwertverschiebung mit separater Freigabe und Rückmeldung.",
   "apkFileName": "merten-knx-scanner.apk",
-  "apkSizeBytes": 2802669,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=6",
-  "publishedAt": "2026-12-28T14:11:49Z"
+  "apkSizeBytes": 2819053,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=7",
+  "publishedAt": "2026-12-28T22:37:33Z"
 }
