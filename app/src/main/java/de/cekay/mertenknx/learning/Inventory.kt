@@ -3,7 +3,11 @@ package de.cekay.mertenknx.learning
 import android.util.AtomicFile
 import de.cekay.mertenknx.control.ControlKind
 import de.cekay.mertenknx.control.ControlPolicy
+import de.cekay.mertenknx.control.HomeRoom
 import de.cekay.mertenknx.control.Permission
+import de.cekay.mertenknx.control.RoomBinding
+import de.cekay.mertenknx.control.RoomSlot
+import de.cekay.mertenknx.control.matches
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -12,7 +16,8 @@ import java.io.FileNotFoundException
 internal data class Inventory(
     val groups: List<GroupStats> = emptyList(),
     val assignments: List<Assignment> = emptyList(),
-    val permissions: Map<String, Permission> = emptyMap()
+    val permissions: Map<String, Permission> = emptyMap(),
+    val bindings: List<RoomBinding> = emptyList()
 ) {
     fun encode(): String {
         val records = JSONArray()
@@ -25,8 +30,11 @@ internal data class Inventory(
                     put("controlGateway", grant.gatewayKey)
                 }
             })
+        val layout = JSONArray(bindings.map {
+            JSONObject().put("room", it.room.name).put("slot", it.slot.name).put("address", it.address)
+        })
         return JSONObject().put("groups", JSONArray(groups.map { it.toJson() }))
-            .put("assignments", records).toString()
+            .put("assignments", records).put("bindings", layout).toString()
     }
 
     companion object {
@@ -58,7 +66,29 @@ internal data class Inventory(
                 if (ControlPolicy.compatible(item, byAddress[item.address]) != grant.kind) return@mapNotNull null
                 item.address to grant
             }.toMap()
-            return Inventory(byAddress.values.toList(), unique, valid)
+            return Inventory(byAddress.values.toList(), unique, valid, decodeBindings(root, unique))
+        }
+
+        private fun decodeBindings(root: JSONObject, assignments: List<Assignment>): List<RoomBinding> {
+            val rows = root.optJSONArray("bindings") ?: return emptyList()
+            val maxSlots = HomeRoom.entries.sumOf { if (it.climate) RoomSlot.entries.size else 1 }
+            if (rows.length() > maxSlots) return emptyList()
+            val layout = (0 until rows.length()).mapNotNull { index ->
+                val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                val room = HomeRoom.entries.firstOrNull { it.name == row.optString("room") }
+                    ?: return@mapNotNull null
+                val slot = RoomSlot.entries.firstOrNull { it.name == row.optString("slot") }
+                    ?: return@mapNotNull null
+                RoomBinding(room, slot, row.optString("address"))
+            }
+            // Neither side of a conflict can safely identify a control.
+            val bySlot = layout.groupingBy { it.room to it.slot }.eachCount()
+            val byAddress = layout.groupingBy { it.address }.eachCount()
+            val known = assignments.associateBy { it.address }
+            return layout.filter { binding ->
+                bySlot[binding.room to binding.slot] == 1 && byAddress[binding.address] == 1 &&
+                    known[binding.address]?.let { binding.matches(it) } == true
+            }
         }
     }
 }

@@ -20,7 +20,7 @@ enum class FunctionType(val label: String) {
 
 data class LearningCandidate(val stats: GroupStats, val score: Int, val reason: String)
 
-private fun validGroup(address: String): Boolean {
+internal fun validGroup(address: String): Boolean {
     val parts = address.split('/')
     return parts.size == 3 && address != "0/0/0" &&
         parts.all { it.toIntOrNull()?.toString() == it } &&

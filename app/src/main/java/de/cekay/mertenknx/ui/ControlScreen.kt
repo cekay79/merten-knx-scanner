@@ -325,7 +325,7 @@ private fun TargetEditor(
 }
 
 @Composable
-private fun ApprovalDialog(item: ControlItem, ip: String, onDismiss: () -> Unit, onApprove: (ControlKind?) -> Unit) {
+internal fun ApprovalDialog(item: ControlItem, ip: String, onDismiss: () -> Unit, onApprove: (ControlKind?) -> Unit) {
     val assignment = item.assignment
     var selected by remember(assignment, item.options, item.approved) {
         mutableStateOf(item.usableKind() ?: item.options.singleOrNull())

@@ -14,8 +14,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "de.cekay.mertenknx.learning.OfflineRunner"
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         buildConfigField("String", "GITHUB_REPO", "\"cekay79/merten-knx-scanner\"")
         buildConfigField("String", "OTA_RELEASE_TAG", "\"ota\"")

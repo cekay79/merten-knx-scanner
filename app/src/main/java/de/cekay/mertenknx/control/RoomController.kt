@@ -26,13 +26,14 @@ internal class RoomController(
     private val bus: BusController,
     private val scope: CoroutineScope,
     private val open: (DiscoveredKnxDevice, KnxControlLink) -> Flow<BusMonitorEvent>
-) : ControlActions {
+) : DashboardActions {
     private data class Connection(
         val device: DiscoveredKnxDevice? = null,
         val status: String = "",
         val connected: Boolean = false,
         val busy: String? = null,
-        val feedback: String? = null
+        val feedback: String? = null,
+        val commands: Map<String, Int?> = emptyMap()
     )
 
     private var visible = false
@@ -55,7 +56,9 @@ internal class RoomController(
             busyAddress = session.busy,
             message = listOfNotNull(data.storageError, session.feedback ?: data.error)
                 .joinToString("\n").ifBlank { null },
-            items = ControlPolicy.items(data)
+            items = ControlPolicy.items(data),
+            bindings = data.bindings,
+            lastCommands = if (sameGateway(data, session.device)) session.commands else emptyMap()
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(), ControlState(loading = true))
 
@@ -106,9 +109,14 @@ internal class RoomController(
                         is BusMonitorEvent.StatusChanged -> current = current.copy(
                             status = event.statusText, connected = event.isConnected)
                         is BusMonitorEvent.TelegramReceived -> {
-                            val before = bus.state.value.permissions
+                            val before = bus.state.value
                             bus.session.observeMapped(event.telegram)
-                            if (before !== bus.state.value.permissions) bus.flush()
+                            val after = bus.state.value
+                            val address = event.telegram.destinationAddress
+                            if (before.groups !== after.groups && address in current.commands) {
+                                current = current.copy(commands = current.commands - address)
+                            }
+                            if (before.permissions !== after.permissions) bus.flush()
                         }
                     }
                 }
@@ -148,7 +156,23 @@ internal class RoomController(
             else -> "${item.assignment.address} freigegeben. Es wurde kein Befehl gesendet."
         }
         bus.flush()
-        current = current.copy(feedback = message)
+        current = current.copy(feedback = message, commands = current.commands - item.assignment.address)
+    }
+
+    override fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean {
+        if (!visible || current.busy != null ||
+            !bus.session.bind(room, slot, item, gatewayKey)) return false
+        bus.flush()
+        return true
+    }
+
+    override fun sendBound(room: HomeRoom, slot: RoomSlot, item: ControlItem, value: Int) {
+        val data = bus.state.value
+        if (slot == RoomSlot.ACTUAL || (!room.climate && slot != RoomSlot.LIGHT) ||
+            item.assignment.type != slot.type ||
+            data.bindings.singleOrNull { it.room == room && it.slot == slot }?.address != item.assignment.address
+        ) return
+        send(item, value)
     }
 
     override fun send(item: ControlItem, value: Int) {
@@ -165,6 +189,7 @@ internal class RoomController(
             current = current.copy(feedback = "Nicht gesendet. Zuordnung, Wert und Freigabe prüfen.")
             return
         }
+        val observed = bus.state.value.groups.firstOrNull { it.address == command.address }
         current = current.copy(busy = command.address, feedback = null)
         scope.launch {
             val result = try {
@@ -176,7 +201,19 @@ internal class RoomController(
                 KnxControlResult.UNKNOWN
             }
             if (link === owner) {
-                current = current.copy(busy = null, feedback = "${command.address} · ${result.message}")
+                // Some tunnels never echo our own writes as bus observations. Preserve only a
+                // separately labelled command baseline. A real indication always takes priority.
+                var commands = current.commands
+                if (command.kind in listOf(ControlKind.SWITCH, ControlKind.SETPOINT) &&
+                    observed === bus.state.value.groups.firstOrNull { it.address == command.address }) {
+                    commands = when (result) {
+                        KnxControlResult.CONFIRMED -> commands + (command.address to command.value)
+                        KnxControlResult.UNKNOWN -> commands + (command.address to null)
+                        else -> commands
+                    }
+                }
+                current = current.copy(busy = null, commands = commands,
+                    feedback = "${command.address} · ${result.message}")
                 if (owner.isClosed) close("Steuerung getrennt. Bitte erneut verbinden.")
             }
         }

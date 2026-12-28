@@ -43,7 +43,10 @@ data class ControlState(
     val status: String = "",
     val busyAddress: String? = null,
     val message: String? = null,
-    val items: List<ControlItem> = emptyList()
+    val items: List<ControlItem> = emptyList(),
+    val bindings: List<RoomBinding> = emptyList(),
+    // Session only. A null value means delivery was uncertain. Never mix with observed bus data.
+    val lastCommands: Map<String, Int?> = emptyMap()
 )
 
 interface ControlActions {
@@ -53,6 +56,23 @@ interface ControlActions {
     fun approve(item: ControlItem, kind: ControlKind?)
     fun send(item: ControlItem, value: Int)
 }
+
+internal interface DashboardActions : ControlActions {
+    fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean
+    fun sendBound(room: HomeRoom, slot: RoomSlot, item: ControlItem, value: Int)
+}
+
+internal fun ControlState.linked(room: HomeRoom, slot: RoomSlot): ControlItem? {
+    if (!room.climate && slot != RoomSlot.LIGHT) return null
+    val binding = bindings.singleOrNull { it.room == room && it.slot == slot } ?: return null
+    return items.singleOrNull {
+        it.assignment.address == binding.address && it.assignment.type == slot.type &&
+            it.gatewayKey == gateway?.controlKey()
+    }
+}
+
+internal fun ControlState.displayed(item: ControlItem): Int? =
+    lastCommands.getOrDefault(item.assignment.address, item.current)
 
 internal fun DiscoveredKnxDevice.controlKey() =
     listOf(id, serialNumberHex.lowercase(), macAddress.lowercase()).joinToString("|")
@@ -112,7 +132,8 @@ internal object ControlPolicy {
                 stats?.let(::temperature) else null
             val raw = stats?.payload?.singleOrNull()
             val current = when {
-                temp != null -> (temp * 10).roundToInt()
+                item.type == FunctionType.TEMPERATURE || item.type == FunctionType.SETPOINT ->
+                    temp?.let { (it * 10).roundToInt() }
                 kind == ControlKind.LEVEL || kind == ControlKind.POSITION ->
                     raw?.let { (it * 100.0 / 255).roundToInt() }
                 else -> raw
