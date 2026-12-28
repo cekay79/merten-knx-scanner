@@ -109,7 +109,8 @@ class RoomDashboardTest {
         fake.approve(temp, ControlKind.SETPOINT)
         fake.connect()
         show()
-        node("home.actual.KITCHEN").assertTextEquals("20,8°C")
+        // The clickable room merges its descendants for TalkBack. Inspect the value itself.
+        ui.onNodeWithTag("home.actual.KITCHEN", useUnmergedTree = true).assertTextEquals("20,8°C")
         tap("home.plus.KITCHEN")
         node("home.value.KITCHEN").assertTextEquals("21,5°")
         tap("home.cancel.KITCHEN")
@@ -131,7 +132,7 @@ class RoomDashboardTest {
         node("home.menu").performClick()
         node("home.details").performClick()
         node("dashboard.back").performClick()
-        node("home.actual.KITCHEN").assertExists()
+        ui.onNodeWithTag("home.actual.KITCHEN", useUnmergedTree = true).assertTextEquals("20,8°C")
         ui.runOnIdle { assertEquals(1, sends.size) }
     }
 }
