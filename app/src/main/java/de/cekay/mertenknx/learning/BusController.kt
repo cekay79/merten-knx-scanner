@@ -22,6 +22,9 @@ class BusController(private val app: Application) : LearningActions {
     internal val session = LearningSession()
     val state = session.state
     val telegrams = session.telegrams
+    internal val logCounts = session.logCounts
+    internal fun busLog() = session.busLogSnapshot()
+    internal fun mark(increase: Boolean) = session.mark(increase, SystemClock.elapsedRealtime())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val disk = Mutex()
     private var generation = 0L

@@ -10,6 +10,19 @@ Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine loka
 4. Eine bekannte private Geräteadresse kann unter **+ KNX-IP** zusätzlich geprüft werden. **Heimrouter** bezeichnet den Router des Heimnetzes. Die App richtet keine Routen ein und ändert keine Adressen.
 5. Mit **Tunnel-Test** lässt sich die direkte Erreichbarkeit gesondert prüfen. Bei fehlendem Rückweg die Netzkonfiguration prüfen lassen. Eine Antwort über die Gruppe allein beweist keine nutzbare Tunnelverbindung.
 
+## Temperatur am Wandregler protokollieren ab 1.5
+
+1. **Live-Bus** öffnen, das Gateway wählen und **Bus-Monitor starten**. Bei einer laufenden Lernsitzung genügt der Wechsel zu **Live-Bus**. Falls nur der neue Versuch in der Datei stehen soll, vorher alte Daten exportieren und das **Busprotokoll** leeren. Die Zuordnungen bleiben erhalten.
+2. Nach dem Verbinden etwa zehn Sekunden warten. Den Raum und den angezeigten Ausgangswert notieren. **Marke +** antippen und direkt danach am Wandregler um einen Schritt erhöhen. Den neuen Wert notieren. Bei einer Bestätigungstaste die Änderung am Regler übernehmen.
+3. Etwa 20 Sekunden warten. **Marke −** antippen und den Regler auf den Ausgangswert zurückstellen. Nochmals 20 Sekunden warten. Die Marken sind lokale Notizen und lösen keine KNX-Befehle aus.
+4. **Datei exportieren → Speichern** wählen und z. B. unter **Downloads** ablegen. Alternativ **Teilen** wählen. Die Datei enthält den Stand beim Antippen von **Datei exportieren**. Auch nach **Monitor trennen** ist der Export möglich, solange der App-Prozess läuft und das Gateway gleich bleibt.
+
+Die UTF-8-Datei `knx-bus-…txt` enthält Ortszeiten, Quell- und Gruppenadressen, Vorgänge, Nutzdaten und cEMI-Rohdaten. Auch Aktivitäten in anderen Räumen können erkennbar sein. Die Hinweise auf vorzeichenbehaftete Einbyte-Werte oder KNX-Gleitkommazahlen sind mögliche Interpretationen. Ein Regler kann z. B. einen absoluten Sollwert, eine Verschiebung oder nur eine Rückmeldung liefern. Die Aufzeichnung belegt keine Schreibfreigabe. Bei unbekannter Funktion keine Testbefehle senden.
+
+Der Speicher umfasst die letzten 2.000 Telegramme und Marken zusammen. Verdrängte Einträge werden gezählt. Der Live-Bus zeigt die jüngsten 120 Telegramme an. App-Neustart, Gateway-Wechsel und **Leeren** verwerfen das Protokoll im Arbeitsspeicher. Die App lädt es nicht in die Cloud. Beim Teilen entsteht eine Kopie im privaten App-Cache. Beim nächsten Teilen werden Kopien älter als 24 Stunden entfernt und höchstens 16 Kopien behalten. Bereits gespeicherte oder geteilte Dateien bleiben beim Empfänger.
+
+**OTA & Cloud → Diagnose-Protokoll → Datei exportieren** erstellt separat eine gefilterte Übersicht der App-Ereignisse ohne Freitext, Anmeldedaten oder Stacktraces. Für die Auswertung einer Regleränderung ist das Busprotokoll entscheidend.
+
 ## Kompaktliste ab 1.4
 
 **Bedienen** zeigt Küche, Wohnzimmer, Gäste-WC, Bad, Schlafzimmer, Arbeitszimmer und zwei Flure. Auf breiten Displays stehen je vier Räume nebeneinander in zwei Spalten. Beide Flure haben nur einen Lichtschalter. Über **⋮ → Alle Funktionen** bleiben Dimmer, Rollläden und die vollständige Liste aller Zuordnungen erreichbar.
@@ -46,7 +59,7 @@ In **Lernen** eine Schnittstelle wählen. Die App verbindet sich nach einem bewu
 - **24 h mithören** sammelt pro Gateway die bis zu 512 zuletzt aktiven Gruppenadressen aus Schreib- und Antworttelegrammen. Die App zeigt letzte Werte, Quelle, Häufigkeit und Änderungen. Wiederholte Sitzungen ergänzen die Beobachtungen. Eine Adresse unter „Zuordnen“ mit Raum, Name und Funktion versehen.
 - **Geführt lernen** verbindet den Bus für 10 Minuten. Unter „Taster vorbereiten“ z. B. Wohnzimmer, Deckenlicht und Licht schalten eintragen. Mit „30 s starten“ die Messung beginnen und nur den gewählten Taster betätigen. Nach Ablauf oder „Jetzt auswerten“ die vorgeschlagenen Adressen prüfen. Gezielte Messungen funktionieren auch während des passiven Lernens. Änderungen und Schreibtelegramme erhöhen den Rang. Der Rang ist keine Wahrscheinlichkeit.
 - Ein oder aus, Fahrt und Stopp können gleich aussehen. Eine Temperatur kann Ist- oder Sollwert sein. Schaltbefehl und Rückmeldung können zu verschiedenen Adressen gehören. Bei Unsicherheit einzeln wiederholen. Die Funktion bleibt eine Vermutung, bis sie manuell bestätigt wird. Stille Teilnehmer sind auf diesem Weg unsichtbar.
-- Die Zuordnungen und Zusammenfassungen werden lokal im privaten, von System-Backups ausgenommenen Speicher des Geräts gesichert. Änderungen an Zuordnungen werden sofort zum Speichern übergeben, Beobachtungen etwa alle 10 Sekunden und beim Beenden. Rohtelegramme bleiben im Arbeitsspeicher (bis zu 120 im Live-Bus). Das Löschen der Beobachtungen lässt Zuordnungen bestehen.
+- Die Zuordnungen und Zusammenfassungen werden lokal im privaten, von System-Backups ausgenommenen Speicher des Geräts gesichert. Änderungen an Zuordnungen werden sofort zum Speichern übergeben, Beobachtungen etwa alle 10 Sekunden und beim Beenden. Rohtelegramme bleiben bis zum manuellen Export im Arbeitsspeicher. Das Löschen der Beobachtungen lässt Zuordnungen bestehen.
 
 **Hintergrundaufnahme.** Den Start bei geöffneter App auslösen und Benachrichtigungen zulassen, damit die Stopp-Aktion sichtbar ist. Die Sitzung läuft in einem Vordergrunddienst für verbundene Geräte weiter, auch beim Wechsel der App und bei ausgeschaltetem Display. „Beenden“ in der Benachrichtigung oder „Sitzung beenden“ in der App gibt die Verbindung frei. Der Live-Bus ist ebenfalls auf 24 Stunden begrenzt. Der Dienst versucht nach Verbindungsverlust eine Wiederverbindung mit wachsendem Abstand. Eine unterbrochene geführte Messung bitte wiederholen.
 

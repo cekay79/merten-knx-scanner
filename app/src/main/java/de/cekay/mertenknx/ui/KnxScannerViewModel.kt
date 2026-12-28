@@ -70,6 +70,7 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
     private val _uiState = MutableStateFlow(KnxScannerUiState())
     val uiState: StateFlow<KnxScannerUiState> = _uiState.asStateFlow()
 
+    internal val exports = LogExporter(application, viewModelScope)
     private var scanJob: Job? = null
     val bus = (application as MertenKnxApp).bus
     internal val controls = RoomController(bus, viewModelScope) { device, link ->

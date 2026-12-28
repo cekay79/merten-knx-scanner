@@ -118,6 +118,7 @@ class BackgroundCaptureTest {
                 val stopped = count()
                 SystemClock.sleep(700)
                 assertEquals(stopped, count())
+                assertEquals(stopped, bus.busLog().counts.telegrams)
             } finally {
                 if (!power.isInteractive) shell("input keyevent KEYCODE_WAKEUP")
                 instrumentation.runOnMainSync { bus.stop() }
