@@ -30,7 +30,36 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private data class Setup(val room: HomeRoom, val slot: RoomSlot?)
-private data class Draft(val room: HomeRoom, val assignment: Assignment, val value: Int)
+private data class Draft(val room: HomeRoom, val target: Target, val value: Int) {
+    val toSend = if (target.slot == RoomSlot.OFFSET) target.command?.base?.let { value - it } else value
+}
+
+/** The displayed absolute temperature and the approved command can use different addresses. */
+private data class Target(
+    val slot: RoomSlot,
+    val command: ControlItem?,
+    val current: Int?,
+    val limits: IntRange,
+    val approved: Boolean
+)
+
+private fun ControlState.target(room: HomeRoom): Target? {
+    val absolute = linked(room, RoomSlot.TARGET)
+    if (bindings.any { it.room == room && it.slot == RoomSlot.OFFSET }) {
+        // A missing or inconsistent pair must never fall back to writing the feedback address.
+        val shift = linked(room, RoomSlot.OFFSET)
+        val limits = shift?.offsetLimits()
+        val base = shift?.base
+        val observed = shift?.current
+        val ready = shift?.approved == ControlKind.OFFSET && limits != null && base != null && observed != null &&
+            absolute?.current == base + observed
+        return Target(RoomSlot.OFFSET, shift, absolute?.current, limits ?: IntRange.EMPTY, ready)
+    }
+    absolute ?: return null
+    return Target(RoomSlot.TARGET, absolute, displayed(absolute), 160..280,
+        absolute.approved == ControlKind.SETPOINT && ControlKind.SETPOINT in absolute.options)
+}
+
 private val sun = Color(0xFFFFC75C)
 private val ink = Color(0xFF49330B)
 private fun degrees(value: Int) = String.format(Locale.GERMANY, "%.1f°", value / 10.0)
@@ -65,8 +94,10 @@ internal fun RoomDashboard(
     var draft by remember(gateway, state.connected, state.bindings) { mutableStateOf<Draft?>(null) }
     var chooseLight by remember(gateway, state.connected, state.bindings) { mutableStateOf<HomeRoom?>(null) }
     val validDraft = draft?.takeIf {
-        val target = state.linked(it.room, RoomSlot.TARGET)
-        target != null && target.assignment == it.assignment && target.approved == ControlKind.SETPOINT
+        val live = state.target(it.room)
+        state.connected && live != null && live.approved && it.value in live.limits &&
+            live.command?.assignment == it.target.command?.assignment &&
+            (live.slot == RoomSlot.TARGET || live == it.target)
     }
     LaunchedEffect(validDraft, state.connected) {
         if (validDraft == null || !state.connected) draft = null
@@ -113,7 +144,7 @@ internal fun RoomDashboard(
                                         section.forEachIndexed { index, room ->
                                             if (index != 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                                             key(room) {
-                                                val target = state.linked(room, RoomSlot.TARGET)
+                                                val target = state.target(room)
                                                 val light = state.linked(room, RoomSlot.LIGHT)
                                                 val pending = validDraft?.takeIf { it.room == room }
                                                 RoomLine(
@@ -123,14 +154,16 @@ internal fun RoomDashboard(
                                                         if (value == null) chooseLight = room
                                                         else actions.sendBound(room, RoomSlot.LIGHT, item, value)
                                                     },
-                                                    onChange = { item, value ->
-                                                        draft = Draft(room, item.assignment, value)
+                                                    onChange = { value ->
+                                                        if (target != null) draft = Draft(room, target, value)
                                                     }
                                                 )
-                                                if (pending != null && target != null) {
+                                                val command = target?.command
+                                                val value = pending?.toSend
+                                                if (pending != null && command != null && value != null) {
                                                     ConfirmTarget(pending, online, { draft = null }) {
                                                         draft = null
-                                                        actions.sendBound(room, RoomSlot.TARGET, target, pending.value)
+                                                        actions.sendBound(room, pending.target.slot, command, value)
                                                     }
                                                 }
                                             }
@@ -267,26 +300,30 @@ private fun ConfirmTarget(draft: Draft, online: Boolean, cancel: () -> Unit, sen
             Icon(Icons.Default.Close, "Verwerfen")
         }
         Button(onClick = send, enabled = online, modifier = Modifier.testTag("home.send.${draft.room}")) {
-            Text("${degrees(draft.value)}C senden")
+            val shift = if (draft.target.slot == RoomSlot.OFFSET)
+                draft.toSend?.let { " · ${kelvin(it)}" }.orEmpty() else ""
+            Text("${degrees(draft.value)}C$shift senden")
         }
     }
 }
 
 @Composable
 private fun RoomLine(
-    room: HomeRoom, state: ControlState, light: ControlItem?, target: ControlItem?, draft: Int?,
+    room: HomeRoom, state: ControlState, light: ControlItem?, target: Target?, draft: Int?,
     icons: Boolean, stacked: Boolean, editable: Boolean, online: Boolean,
     setup: (HomeRoom, RoomSlot?) -> Unit, review: (ControlItem) -> Unit,
-    onSwitch: (ControlItem, Int?) -> Unit, onChange: (ControlItem, Int) -> Unit
+    onSwitch: (ControlItem, Int?) -> Unit, onChange: (Int) -> Unit
 ) {
     val actual = state.linked(room, RoomSlot.ACTUAL)
+    val heat = state.linked(room, RoomSlot.HEAT)
     val color = MaterialTheme.colorScheme
     val lit = light != null && ControlKind.SWITCH in light.options && state.displayed(light) == 1
     val thermometer: @Composable () -> Unit = {
         TemperaturePad(room, state, target, draft, editable, online, onChange) {
+            val command = target?.command
             when {
                 target == null -> setup(room, RoomSlot.TARGET)
-                ControlKind.SETPOINT in target.options -> review(target)
+                command != null && (command.approved != null || command.options.isNotEmpty()) -> review(command)
                 else -> setup(room, null)
             }
         }
@@ -312,6 +349,11 @@ private fun RoomLine(
                     Text(value, fontSize = 13.sp, lineHeight = 17.sp,
                         color = if (actual == null) color.secondary else color.onSurfaceVariant,
                         modifier = Modifier.testTag("home.actual.$room"))
+                    if (heat != null) {
+                        val percent = heat.current?.takeIf { it in 0..100 }?.let { "$it %" } ?: "–"
+                        Text("Stellwert $percent", fontSize = 11.sp, lineHeight = 14.sp,
+                            color = color.tertiary, modifier = Modifier.testTag("home.heat.$room"))
+                    }
                 }
             }
         }
@@ -368,16 +410,15 @@ private fun RoomLine(
 
 @Composable
 private fun TemperaturePad(
-    room: HomeRoom, state: ControlState, target: ControlItem?, draft: Int?,
-    editable: Boolean, online: Boolean, change: (ControlItem, Int) -> Unit, setup: () -> Unit
+    room: HomeRoom, state: ControlState, target: Target?, draft: Int?,
+    editable: Boolean, online: Boolean, change: (Int) -> Unit, setup: () -> Unit
 ) {
     val color = MaterialTheme.colorScheme
-    val approved = target?.approved == ControlKind.SETPOINT && ControlKind.SETPOINT in target.options
-    val current = target?.let { state.displayed(it) }
+    val current = target?.current
     val shape = RoundedCornerShape(14.dp)
     val modifier = Modifier.width(146.dp).padding(horizontal = 4.dp)
     val tint = if (draft != null) color.tertiary else color.primary
-    if (target == null || !approved) {
+    if (target == null || !target.approved) {
         Row(modifier.clip(shape).testTag("home.target.$room")
             .clickable(enabled = editable, role = Role.Button, onClickLabel = "Sollwert einrichten", onClick = setup)
             .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
@@ -390,9 +431,11 @@ private fun TemperaturePad(
         return
     }
     val value = draft ?: current
-    val baseline = value ?: target.current ?: return
-    val snap = ((baseline / 5.0).roundToInt() * 5).coerceIn(160, 280)
-    val marker = if (draft == null && current != null && target.assignment.address in state.lastCommands) "*" else ""
+    val command = target.command ?: return
+    val baseline = value ?: command.current ?: return
+    val snap = ((baseline / 5.0).roundToInt() * 5).coerceIn(target.limits)
+    val marker = if (target.slot == RoomSlot.TARGET && draft == null && current != null &&
+        command.assignment.address in state.lastCommands) "*" else ""
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxWidth().height(38.dp).background(tint.copy(alpha = .12f), shape))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -406,12 +449,12 @@ private fun TemperaturePad(
                             })
                     }
                 }
-                val next = (snap + sign * 5).coerceIn(160, 280)
+                val next = (snap + sign * 5).coerceIn(target.limits)
                 val tag = if (sign < 0) "minus" else "plus"
                 val enabled = online && next != baseline
                 Box(Modifier.width(44.dp).height(48.dp).clip(shape).testTag("home.$tag.$room")
                     .semantics { contentDescription = "${room.label} auf ${degrees(next)}C einstellen" }
-                    .clickable(enabled = enabled, role = Role.Button) { change(target, next) },
+                    .clickable(enabled = enabled, role = Role.Button) { change(next) },
                     contentAlignment = Alignment.Center) {
                     Text(if (sign < 0) "−" else "+", fontSize = 21.sp, color = tint.copy(alpha = if (enabled) 1f else .4f))
                 }

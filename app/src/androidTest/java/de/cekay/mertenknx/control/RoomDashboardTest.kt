@@ -135,4 +135,60 @@ class RoomDashboardTest {
         ui.onNodeWithTag("home.actual.KITCHEN", useUnmergedTree = true).assertTextEquals("20,8°C")
         ui.runOnIdle { assertEquals(1, sends.size) }
     }
+
+    @Test
+    fun offsetNeedsApprovalAndSendsOnlyKelvinWhileTargetRemainsFeedback() {
+        val feedback = temp.copy(options = emptyList())
+        val offset = item(RoomSlot.OFFSET, "1/1/4", ControlKind.OFFSET, -10).copy(base = 220)
+        val heat = item(RoomSlot.HEAT, "1/1/5", null, 38)
+        state = state.copy(items = listOf(sensor, feedback, offset, heat))
+        fake.bind(room, RoomSlot.ACTUAL, sensor, gateway.controlKey())
+        fake.bind(room, RoomSlot.TARGET, feedback, gateway.controlKey())
+        fake.bind(room, RoomSlot.OFFSET, offset, gateway.controlKey())
+        fake.bind(room, RoomSlot.HEAT, heat, gateway.controlKey())
+        show()
+
+        ui.onNodeWithTag("home.heat.KITCHEN", useUnmergedTree = true).assertTextEquals("Stellwert 38 %")
+        tap("home.setup.KITCHEN")
+        node("binding.slot.TARGET").assertIsNotEnabled()
+        node("binding.slot.OFFSET").assertIsNotEnabled()
+        node("binding.review.TARGET").assertDoesNotExist()
+        node("binding.review.HEAT").assertDoesNotExist()
+        node("binding.done").performClick()
+        node("home.plus.KITCHEN").assertDoesNotExist()
+        tap("home.target.KITCHEN")
+        node("control.confirm.1/1/4").performClick()
+        node("home.minus.KITCHEN").assertIsNotEnabled()
+        node("home.connect").performClick()
+        tap("home.minus.KITCHEN")
+        node("home.value.KITCHEN").assertTextEquals("20,5°")
+        node("home.send.KITCHEN").assertTextEquals("20,5°C · -1,5 K senden")
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+        tap("home.send.KITCHEN")
+        node("home.value.KITCHEN").assertTextEquals("21,0°")
+        ui.runOnIdle { assertEquals(listOf("1/1/4" to -15), sends) }
+
+        repeat(4) { tap("home.minus.KITCHEN") }
+        node("home.value.KITCHEN").assertTextEquals("19,0°")
+        node("home.minus.KITCHEN").assertIsNotEnabled()
+        ui.runOnIdle {
+            // Mismatched pair cancels any draft, even if an old absolute grant exists.
+            state = state.copy(items = state.items.map {
+                if (it == feedback) temp.copy(approved = ControlKind.SETPOINT, current = 220) else it
+            })
+        }
+        node("home.send.KITCHEN").assertDoesNotExist()
+        node("home.plus.KITCHEN").assertDoesNotExist()
+        ui.runOnIdle {
+            state = state.copy(items = state.items.map {
+                if (it.assignment == offset.assignment) it.copy(base = null, options = emptyList()) else it
+            })
+        }
+        tap("home.target.KITCHEN")
+        node("control.revoke.1/1/4").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertNull(state.linked(room, RoomSlot.OFFSET)?.approved)
+            assertEquals(listOf("1/1/4" to -15), sends)
+        }
+    }
 }

@@ -19,7 +19,10 @@ enum class SessionMode(val durationSeconds: Int) {
     LIVE(86_400), PASSIVE(86_400), GUIDED(600)
 }
 
-data class Assignment(val address: String, val room: String, val name: String, val type: FunctionType)
+data class Assignment(
+    val address: String, val room: String, val name: String, val type: FunctionType,
+    val profile: ThermostatProfile? = null
+)
 
 data class LearningState(
     val gateway: DiscoveredKnxDevice? = null,
@@ -37,7 +40,9 @@ data class LearningState(
     val error: String? = null,
     val storageError: String? = null,
     val loading: Boolean = false,
-    val bindings: List<RoomBinding> = emptyList()
+    val bindings: List<RoomBinding> = emptyList(),
+    val thermostats: List<ThermostatCandidate> = emptyList(),
+    internal val regulatorGroups: List<GroupStats> = emptyList()
 )
 
 interface LearningActions {
@@ -50,6 +55,7 @@ interface LearningActions {
     fun save(item: Assignment)
     fun remove(address: String)
     fun clearObservations()
+    fun adoptThermostat(candidate: ThermostatCandidate, room: HomeRoom, actual: String?): Boolean
 }
 
 // One owner on the main dispatcher. Monotonic deadlines also count time spent asleep.
@@ -65,6 +71,14 @@ internal class LearningSession {
     private val recent = MutableStateFlow<List<KnxBusTelegram>>(emptyList())
     val telegrams = recent.asStateFlow()
 
+    private val detector = ThermostatDetector()
+    private var observed = emptyList<GroupStats>()
+    private fun resetDetector() {
+        detector.reset()
+        observed = emptyList()
+        data = data.copy(thermostats = emptyList(), regulatorGroups = emptyList())
+    }
+
     private val trace = BusLog()
     val logCounts = trace.counts
 
@@ -77,6 +91,7 @@ internal class LearningSession {
     fun clearTelegrams() {
         recent.value = emptyList()
         trace.clear()
+        resetDetector()
     }
 
     fun select(device: DiscoveredKnxDevice) {
@@ -103,6 +118,7 @@ internal class LearningSession {
         check(data.gateway != null && !data.active)
         // The last result stays available after Stop, but belongs to the previous session.
         clearCapture()
+        resetDetector()
         until = deadline
         data = data.copy(active = true, mode = mode, connected = false,
             status = "Verbinde mit KNX-Gateway …", remainingSeconds = left(until, now), error = null)
@@ -110,6 +126,7 @@ internal class LearningSession {
 
     fun connection(message: String, connected: Boolean) {
         if (!data.active) return
+        if (!connected && data.connected) resetDetector()
         if (!connected && captureUntil != 0L) {
             finishCapture()
             error("Verbindung unterbrochen. Die Aufnahme ist unvollständig.")
@@ -151,8 +168,16 @@ internal class LearningSession {
             // Show matches while collecting, but don't commit an address automatically.
             data = data.copy(candidates = LearningEngine.rank(window, checkNotNull(data.draft).type))
         }
-        if (data.mode == SessionMode.PASSIVE || captureUntil != 0L) {
-            observe(tg)
+        detector.accept(tg, now)
+        val collecting = data.mode == SessionMode.PASSIVE || captureUntil != 0L
+        if (collecting || data.assignments.any {
+                it.profile != null && (tg.destinationAddress == it.address || tg.destinationAddress == it.profile.target)
+            }) observe(tg)
+        // Retain session-local evidence even in Live mode, without persisting unrelated traffic.
+        if (data.mode != SessionMode.PASSIVE) observed = LearningEngine.observe(observed, tg)
+        val found = detector.candidates
+        if (found != data.thermostats || found.isNotEmpty() && data.regulatorGroups !== observed) {
+            data = data.copy(thermostats = found, regulatorGroups = if (found.isEmpty()) emptyList() else observed)
         }
     }
 
@@ -178,7 +203,36 @@ internal class LearningSession {
             val oldest = data.groups.last().address
             if (oldest in approvals && groups.none { it.address == oldest }) approvals = approvals - oldest
         }
-        data = data.copy(groups = groups, permissions = approvals)
+        // The two parts of a change can arrive in either order. Block while incoherent,
+        // but revoke permanently on loss, a foreign source or an invalid feedback format.
+        for (shift in data.assignments) {
+            val profile = shift.profile ?: continue
+            if (shift.address !in approvals) continue
+            val target = groups.singleOrNull { it.address == profile.target }
+            if (target == null || target.lastSource != profile.source || target.halfDegrees(160..280) == null ||
+                groups.none { it.address == shift.address }) approvals = approvals - shift.address
+        }
+        val target = mapping?.profile?.target
+        val updated = if (target != null) groups.map {
+            if (it.address == target && it.confirmedShift != null) it.copy(confirmedShift = null) else it
+        } else groups
+        data = data.copy(groups = updated, permissions = approvals)
+    }
+
+    // Some regulators reply with the new target only. Keep the corroborated shift
+    // separate from the last observed offset. An independent offset update wins.
+    fun confirmShift(item: ControlItem, value: Int, report: GroupStats, priorOffset: GroupStats?) {
+        val profile = item.assignment.profile ?: return
+        val address = item.assignment.address
+        if (data.active || data.loading || data.gateway?.controlKey() != item.gatewayKey ||
+            data.permissions[address]?.kind != ControlKind.OFFSET || item.assignment !in data.assignments ||
+            report.address != profile.target || report.lastSource != profile.source ||
+            report.halfDegrees(160..280) != profile.base + value || value !in -30..30 || value % 5 != 0 ||
+            data.groups.singleOrNull { it.address == address } !== priorOffset ||
+            data.groups.none { it === report }) return
+        data = data.copy(groups = data.groups.map {
+            if (it === report) it.copy(confirmedShift = value) else it
+        })
     }
 
     fun approve(item: ControlItem, kind: ControlKind?): Boolean {
@@ -195,6 +249,8 @@ internal class LearningSession {
     fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean {
         if (data.active || data.loading || data.gateway?.controlKey() != gatewayKey) return false
         if (!room.climate && slot != RoomSlot.LIGHT) return false
+        if (slot == RoomSlot.OFFSET || slot == RoomSlot.TARGET &&
+            data.bindings.any { it.room == room && it.slot == RoomSlot.OFFSET }) return false
         val remaining = data.bindings.filterNot { it.room == room && it.slot == slot }
         val updated = if (item == null) remaining else {
             val address = item.assignment.address
@@ -220,8 +276,16 @@ internal class LearningSession {
         data = data.copy(active = false, connected = false, remainingSeconds = 0, status = message)
     }
 
+    fun adoptThermostat(candidate: ThermostatCandidate, room: HomeRoom, actual: String?): Boolean {
+        data = data.adopted(candidate, room, actual)
+        return data.error == null
+    }
+
     fun save(item: Assignment) {
         if (data.loading) return
+        if (item.type == FunctionType.OFFSET || item.profile != null ||
+            data.assignments.any { it.profile != null && (it.address == item.address || it.profile.target == item.address) }
+        ) return error("Bitte zuerst die Sollwertverschiebung unter Lernen entfernen.")
         val known = data.assignments.any { it.address == item.address } ||
             data.groups.any { it.address == item.address } || data.candidates.any { it.stats.address == item.address }
         if (!known) return error("Diese Gruppenadresse ist hier nicht mehr verfügbar.")
@@ -235,12 +299,16 @@ internal class LearningSession {
     }
 
     fun remove(address: String) {
+        if (data.assignments.any { it.profile?.target == address }) {
+            return error("Bitte zuerst die Sollwertverschiebung unter Lernen entfernen.")
+        }
         data = data.copy(assignments = data.assignments.filterNot { it.address == address },
             bindings = data.bindings.filterNot { it.address == address },
             permissions = data.permissions - address, error = null)
     }
 
     fun clearObservations() {
+        resetDetector()
         clearCapture()
         data = data.copy(groups = emptyList(), permissions = emptyMap())
     }

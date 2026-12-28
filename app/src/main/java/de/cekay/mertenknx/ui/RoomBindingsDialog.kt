@@ -34,18 +34,22 @@ internal fun RoomBindingsDialog(
     onLearn: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val slots = RoomSlot.entries.filter { room.climate || it == RoomSlot.LIGHT }
+    val current = state.bindings.filter { it.room == room }.associateBy { it.slot }
+    val paired = RoomSlot.OFFSET in current
+    fun pairedRole(role: RoomSlot) = paired && (role == RoomSlot.OFFSET || role == RoomSlot.TARGET)
+    val slots = RoomSlot.entries.filter {
+        it == RoomSlot.LIGHT || (room.climate && (it != RoomSlot.OFFSET || paired))
+    }
     val gateway = state.gateway?.controlKey()
     var picker by rememberSaveable(room, initialSlot, gateway) {
         mutableStateOf(initialSlot?.takeIf { it in slots })
     }
-    val slot = picker
+    val slot = picker?.takeIf { it in slots && !pairedRole(it) }
     var stale by remember(room, slot, gateway) { mutableStateOf(false) }
     val enabled = !state.loading && !state.blocked && state.busyAddress == null
-    val current = state.bindings.filter { it.room == room }.associateBy { it.slot }
 
     fun bind(role: RoomSlot, item: ControlItem?) {
-        if (!enabled) return
+        if (!enabled || pairedRole(role)) return
         stale = !onBind(role, item)
         if (!stale) picker = null
     }
@@ -90,8 +94,13 @@ internal fun RoomBindingsDialog(
                         ) {
                             for (role in slots) {
                                 val address = current[role]?.address
-                                BindingSlot(role, address, state.linked(room, role), enabled,
+                                BindingSlot(role, address, state.linked(room, role), enabled, pairedRole(role),
                                     choose = { picker = role }, clear = { bind(role, null) }, review = onReview)
+                            }
+                            if (room.climate) {
+                                BindingHint(if (paired)
+                                    "Sollwert und Verschiebung gehören zusammen. Zum Ändern unter „Lernen“ zuerst die Verschiebung entfernen."
+                                else "Einen Regler mit Sollwertverschiebung unter „Lernen“ erkennen und zuordnen.")
                             }
                             BindingHint(if (current.isEmpty())
                                 "Wähle für jede Funktion eine unter „Lernen“ gespeicherte Adresse."
@@ -168,6 +177,7 @@ private fun BindingSlot(
     address: String?,
     item: ControlItem?,
     enabled: Boolean,
+    paired: Boolean,
     choose: () -> Unit,
     clear: () -> Unit,
     review: (ControlItem) -> Unit
@@ -175,11 +185,11 @@ private fun BindingSlot(
     Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().testTag("binding.slot.$slot")
-                .clickable(enabled = enabled, role = Role.Button, onClick = choose).heightIn(min = 48.dp)
+                .clickable(enabled = enabled && !paired, role = Role.Button, onClick = choose).heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(slot.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    Text(if (address == null) "Wählen" else "Ändern", style = MaterialTheme.typography.labelLarge,
+                    Text(if (paired) "Regler" else if (address == null) "Wählen" else "Ändern", style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.secondary)
                 }
                 if (item != null) BindingDetails(item, slot)
@@ -188,7 +198,8 @@ private fun BindingSlot(
             if (address != null) {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (slot != RoomSlot.ACTUAL && item != null && (item.approved != null || item.options.isNotEmpty())) {
+                    if (slot != RoomSlot.ACTUAL && slot != RoomSlot.HEAT && item != null &&
+                        (item.approved != null || (item.options.isNotEmpty() && !(paired && slot == RoomSlot.TARGET)))) {
                         val label = if (item.approved == null) "Freigeben" else "Freigabe ändern"
                         TextButton(onClick = { review(item) }, enabled = enabled,
                             modifier = Modifier.testTag("binding.review.$slot")
@@ -196,7 +207,7 @@ private fun BindingSlot(
                             Text(label)
                         }
                     }
-                    TextButton(onClick = clear, enabled = enabled, modifier = Modifier.testTag("binding.clear.$slot")
+                    if (!paired) TextButton(onClick = clear, enabled = enabled, modifier = Modifier.testTag("binding.clear.$slot")
                         .semantics { contentDescription = "Verknüpfung für ${slot.label} lösen" }) {
                         Text("Lösen")
                     }
@@ -215,6 +226,8 @@ private fun BindingDetails(item: ControlItem, slot: RoomSlot) {
     }
     BindingHint(when {
         slot == RoomSlot.ACTUAL -> "Messwert · nur Anzeige"
+        slot == RoomSlot.HEAT -> "Stellwert · nur Anzeige"
+        slot == RoomSlot.OFFSET && item.base == null -> item.hint ?: "Sollwert und Verschiebung prüfen"
         item.approved != null -> "Schreiben freigegeben"
         else -> item.hint ?: "Schreiben gesperrt"
     })

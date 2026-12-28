@@ -1,1 +1,1 @@
-Live-Bus → Datei exportieren speichert oder teilt das Busprotokoll als Textdatei. Vor dem Verstellen am Wandregler mit „Marke +“ oder „Marke −“ den Zeitpunkt festhalten. Die Marken senden keine Befehle.
+Lernen → 24 h mithören. Am Regler drei verschiedene Sollwerte einstellen, dann zurückstellen und Sitzung beenden. Unter „Raum zuordnen“ die erkannten Adressen prüfen. Die Kompaktliste unterstützt die Sollwertverschiebung mit separater Freigabe und Rückmeldung.

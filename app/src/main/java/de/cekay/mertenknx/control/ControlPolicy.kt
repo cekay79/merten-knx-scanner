@@ -6,6 +6,8 @@ import de.cekay.mertenknx.learning.Assignment
 import de.cekay.mertenknx.learning.FunctionType
 import de.cekay.mertenknx.learning.GroupStats
 import de.cekay.mertenknx.learning.LearningState
+import de.cekay.mertenknx.learning.checkedBase
+import de.cekay.mertenknx.learning.halfDegrees
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -18,6 +20,7 @@ val ControlKind.label: String get() = when (this) {
     ControlKind.MOVE -> "Rollladen auf/ab · DPT 1.008"
     ControlKind.STOP -> "Stopp/Schritt · DPT 1.007"
     ControlKind.POSITION -> "Position · DPT 5.001"
+    ControlKind.OFFSET -> "Sollwertverschiebung · DPT 9.002"
     ControlKind.SETPOINT -> "Absoluter Sollwert · DPT 9.001"
 }
 
@@ -31,7 +34,8 @@ data class ControlItem(
     val seen: String?,
     val hint: String?,
     val current: Int?,
-    val gatewayKey: String
+    val gatewayKey: String,
+    val base: Int? = null
 )
 
 data class ControlState(
@@ -104,7 +108,10 @@ internal object ControlPolicy {
                 else -> null
             }
             FunctionType.SETPOINT -> temperature(stats)?.takeIf { it in 5.0..40.0 }?.let { ControlKind.SETPOINT }
-            FunctionType.TEMPERATURE, FunctionType.OTHER -> null
+            FunctionType.OFFSET -> if (item.profile?.validFor(item.address) == true &&
+                stats.lastSource == item.profile.source && stats.halfDegrees(-30..30) != null
+            ) ControlKind.OFFSET else null
+            FunctionType.TEMPERATURE, FunctionType.HEAT, FunctionType.OTHER -> null
         }
     }
 
@@ -115,11 +122,24 @@ internal object ControlPolicy {
         val time = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMANY)
         return state.assignments.map { item ->
             val stats = byAddress[item.address]
-            val kind = compatible(item, stats)
+            val base = if (item.type == FunctionType.OFFSET) state.checkedBase(item) else null
+            val verified = item.profile?.target?.let { byAddress[it] }?.takeIf { base != null && it.confirmedShift != null }
+            val feedback = item.type == FunctionType.SETPOINT && state.assignments.any { it.profile?.target == item.address }
+            val kind = when {
+                feedback || item.type == FunctionType.OFFSET && base == null -> null
+                else -> compatible(item, stats)
+            }
+            // Even while changes are arriving out of order, allow revoking a previous offset grant.
             val approved = state.permissions[item.address]?.takeIf {
-                it.gatewayKey == key && it.kind == kind
+                it.gatewayKey == key && (it.kind == kind ||
+                    item.type == FunctionType.OFFSET && it.kind == ControlKind.OFFSET)
             }?.kind
             val hint = when {
+                feedback -> "Sollwertmeldung · über die Verschiebung regeln"
+                item.type == FunctionType.HEAT -> "Stellwert · nur Anzeige"
+                item.type == FunctionType.OFFSET && base == null ->
+                    "Sollwert und Verschiebung passen nicht zur Basis. Am Regler prüfen und bei Bedarf neu lernen."
+                verified != null -> "Verschiebung durch Sollwertmeldung bestätigt"
                 item.type == FunctionType.TEMPERATURE -> "Messwert · nur Anzeige"
                 item.type == FunctionType.OTHER -> "Keine eindeutige Bedienfunktion"
                 stats == null -> "Erneut mit dem Wandtaster anlernen"
@@ -132,6 +152,9 @@ internal object ControlPolicy {
                 stats?.let(::temperature) else null
             val raw = stats?.payload?.singleOrNull()
             val current = when {
+                item.type == FunctionType.OFFSET -> verified?.confirmedShift ?: stats?.halfDegrees(-30..30)
+                item.type == FunctionType.HEAT -> raw?.takeIf { stats?.inlineValue == false && !stats.mixedEncoding }
+                    ?.let { (it * 100.0 / 255).roundToInt() }
                 item.type == FunctionType.TEMPERATURE || item.type == FunctionType.SETPOINT ->
                     temp?.let { (it * 10).roundToInt() }
                 kind == ControlKind.LEVEL || kind == ControlKind.POSITION ->
@@ -139,6 +162,8 @@ internal object ControlPolicy {
                 else -> raw
             }
             val value = when {
+                item.type == FunctionType.OFFSET -> current?.let { String.format(Locale.GERMANY, "%+.1f K", it / 10.0) }
+                item.type == FunctionType.HEAT -> current?.let { "$it %" }
                 temp != null -> String.format(Locale.GERMANY, "%.1f °C", temp)
                 kind == ControlKind.SWITCH -> if (raw == 1) "Ein" else "Aus"
                 kind == ControlKind.MOVE -> if (raw == 1) "Ab" else "Auf"
@@ -152,7 +177,7 @@ internal object ControlPolicy {
                 else -> stats?.valueLabel
             }
             ControlItem(item, listOfNotNull(kind), approved, value,
-                stats?.let { time.format(Date(it.lastSeenMs)) }, hint, current, key)
+                (verified ?: stats)?.let { time.format(Date(it.lastSeenMs)) }, hint, current, key, base)
         }
     }
 
@@ -163,7 +188,12 @@ internal object ControlPolicy {
         if (state.active || state.loading) return null
         val fresh = current(state, displayed) ?: return null
         val kind = fresh.approved ?: return null
-        if (displayed.approved != kind) return null
+        if (displayed.approved != kind || kind !in fresh.options) return null
+        if (kind == ControlKind.OFFSET) {
+            val base = fresh.base ?: return null
+            if (displayed.base != base || displayed.current != fresh.current || value !in -30..30 ||
+                base + value !in 160..280 || fresh.current == value) return null
+        }
         return ControlCommand(fresh.assignment.address, kind, value).takeIf(ControlCodec::isValid)
     }
 }

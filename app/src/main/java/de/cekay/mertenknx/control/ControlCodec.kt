@@ -2,12 +2,13 @@ package de.cekay.mertenknx.control
 
 import de.cekay.mertenknx.knx.KnxProtocolParser
 
-enum class ControlKind { SWITCH, DIM_REL, LEVEL, MOVE, STOP, POSITION, SETPOINT }
+enum class ControlKind { SWITCH, DIM_REL, LEVEL, MOVE, STOP, POSITION, SETPOINT, OFFSET }
 
 /**
  * Value units: SWITCH off/on, MOVE up/down and STOP step directions use 0/1.
  * DIM_REL uses -1/0/+1 for darker/break/brighter. LEVEL and POSITION are
  * percentages. SETPOINT is an absolute temperature in tenths of a degree Celsius.
+ * OFFSET is the whole signed shift in tenths of a kelvin, never a step command.
  */
 data class ControlCommand(val address: String, val kind: ControlKind, val value: Int)
 
@@ -26,6 +27,7 @@ object ControlCodec {
         ControlKind.SWITCH, ControlKind.MOVE, ControlKind.STOP -> command.value in 0..1
         ControlKind.DIM_REL -> command.value in -1..1
         ControlKind.LEVEL, ControlKind.POSITION -> command.value in 0..100
+        ControlKind.OFFSET -> command.value in -30..30 && command.value % 5 == 0
         ControlKind.SETPOINT -> command.value in 160..280 && command.value % 5 == 0
     }
 
@@ -55,6 +57,12 @@ object ControlCodec {
             }
             ControlKind.LEVEL, ControlKind.POSITION ->
                 byteArrayOf(((value * 255 + 50) / 100).toByte()) // DPT 5.001, nearest octet
+            ControlKind.OFFSET -> {
+                // DPT 9.002. Exponent zero, sign bit and low 11 bits of the signed mantissa.
+                val mantissa = value * 10
+                val word = (mantissa and 0x07FF) or (if (mantissa < 0) 0x8000 else 0)
+                byteArrayOf((word ushr 8).toByte(), word.toByte())
+            }
             ControlKind.SETPOINT -> {
                 // DPT 9.001: all permitted half-degree values fit exactly at exponent 0 or 1.
                 val hundredths = value * 10

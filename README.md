@@ -10,6 +10,17 @@ Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine loka
 4. Eine bekannte private Geräteadresse kann unter **+ KNX-IP** zusätzlich geprüft werden. **Heimrouter** bezeichnet den Router des Heimnetzes. Die App richtet keine Routen ein und ändert keine Adressen.
 5. Mit **Tunnel-Test** lässt sich die direkte Erreichbarkeit gesondert prüfen. Bei fehlendem Rückweg die Netzkonfiguration prüfen lassen. Eine Antwort über die Gruppe allein beweist keine nutzbare Tunnelverbindung.
 
+## Raumregler erkennen und bedienen ab 1.6
+
+1. **Lernen → 24 h mithören** starten. Eine kurze Sitzung genügt. Die Erkennung läuft auch im Live-Bus und beim geführten Lernen. Zum Test pro Raum nur einen Wandregler betätigen. Ausgangswert notieren, drei verschiedene Sollwerte in 0,5-Grad-Schritten einstellen und zwischen den Schritten etwa eine Sekunde warten. Anschließend den Ausgangswert wiederherstellen.
+2. Unter **Lernen** Basis, Absender und Adressen prüfen. Die App sucht beim selben Sender nach mindestens drei verschiedenen, zusammengehörigen Wertepaaren. Sollwert und Verschiebung müssen jeweils innerhalb von 250 ms eintreffen und dieselbe Basis ergeben. Zwischen den Paaren dürfen höchstens 90 Sekunden liegen. Ein begleitender Einbyte-Wert wird nur bei passendem Verlauf als möglicher Stellwert vorgeschlagen. Die Erkennung setzt kein Adressschema voraus. Widersprüche, andere Datenformate und wechselnde Absender können die Erkennung verhindern.
+3. **Sitzung beenden → Raum zuordnen** wählen. Optional einen am Wandregler überprüften Istwert desselben Senders auswählen. Der Istwert lässt sich später ergänzen. Unbestätigte Vorschläge gelten nur für diese Aufnahme und gehen beim Neustart, Verbindungsabbruch, Leeren des Busprotokolls oder einer neuen Sitzung verloren. Bestätigte Zuordnungen bleiben lokal je Gateway gespeichert. Belegte Plätze und fremde Zuordnungen werden nicht überschrieben.
+4. **Bedienen** zeigt den letzten Sollwert und, sofern zugeordnet, Istwert und Stellwert. Das Zuordnen setzt frühere Schreibfreigaben für die übernommenen Adressen zurück. Der erkannte Sollwert, Istwert und Heizstellwert sind nur Anzeigen. Prüfen, ob die Verschiebungsadresse tatsächlich einen Befehl annimmt. Eine Beobachtung allein belegt das nicht. Nur die geprüfte **Sollwertverschiebung** separat freigeben.
+5. Mit **Verbinden** den Tunnel öffnen. Den Zielwert mit **−** oder **+** wählen und die Anzeige in °C und Kelvin prüfen. Erst **Senden** schreibt die gesamte Verschiebung (DPT 9.002). Bei einer erkannten Basis von 22 °C bedeuten 20 °C eine Verschiebung um −2 K. Die App begrenzt die Verschiebung auf ±3 K in 0,5-K-Schritten und die Zieltemperatur auf 16 bis 28 °C. Die Anlage kann enger begrenzte Werte vorgeben.
+6. Als ersten Funktionstest einen einzelnen Schritt wählen und am Wandregler prüfen. Nach bestätigter Übertragung wartet die App bis zu drei Sekunden auf die neue Sollwertmeldung des gelernten Absenders. Sie unterscheidet einen passenden Sollwert von einer Abweichung oder fehlenden Meldung. Es gibt keine automatische Wiederholung. Eine Sollwertmeldung ist kein Nachweis der Heizwirkung. Bei abweichender Betriebsart oder Basis am Gerät prüfen, die Verschiebung unter **Lernen** entfernen und den Regler erneut anlernen.
+
+Manuell zugeordnete absolute Sollwerte ohne Reglerprofil bleiben als eigenständige Funktion erhalten. Die Erkennung verarbeitet neue Telegramme vor Ort. Alte Exportdateien werden nicht automatisch importiert.
+
 ## Temperatur am Wandregler protokollieren ab 1.5
 
 1. **Live-Bus** öffnen, das Gateway wählen und **Bus-Monitor starten**. Bei einer laufenden Lernsitzung genügt der Wechsel zu **Live-Bus**. Falls nur der neue Versuch in der Datei stehen soll, vorher alte Daten exportieren und das **Busprotokoll** leeren. Die Zuordnungen bleiben erhalten.
@@ -46,7 +57,7 @@ Der Speicher umfasst die letzten 2.000 Telegramme und Marken zusammen. Verdräng
 | Licht | DPT 1.001, Ein oder Aus |
 | Dimmen | DPT 3.007, Schritte von 12,5 % und Stopp, oder DPT 5.001, absolute Helligkeit von 0 bis 100 % |
 | Rollladen | DPT 1.008, Auf und Ab. DPT 1.007, separate Stopp- bzw. Schrittadresse. DPT 5.001 für die absolute Position |
-| Temperatur | Istwerte nur zur Anzeige. Absolute Solltemperatur über DPT 9.001 von 16 bis 28 °C in Schritten von 0,5 °C. Keine relative Sollwertverschiebung |
+| Temperatur | Istwerte nur zur Anzeige. Absolute Solltemperatur über DPT 9.001 von 16 bis 28 °C in Schritten von 0,5 °C. Für erkannte Regler ab 1.6 alternativ DPT 9.002 über die Verschiebungsadresse |
 
 Die Bedienung braucht einen klassischen KNXnet/IP-Tunnel im selben privaten WLAN- oder LAN-Subnetz. Die App prüft die gespeicherten Hardwarekennungen anhand einer neuen Gerätebeschreibung. Das ersetzt keine Authentifizierung. Nur im eigenen vertrauenswürdigen Heimnetz verwenden. Für KNX IP Secure und reine Routing-Schnittstellen gibt es keine Schreibfunktion.
 
