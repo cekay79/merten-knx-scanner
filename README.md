@@ -2,6 +2,23 @@
 
 Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine lokale KNX/IP-Schnittstelle, insbesondere Merten und Schneider Electric InSideControl MEG6500-0113 und MTN6500-0113. Die Suche braucht weder ein ETS-Projekt noch die frühere App-Konfiguration.
 
+## Bedienen ab 1.8.0
+
+Die App öffnet die weiße **Zuhause**-Übersicht. **Verbinden** startet die Steuerverbindung und die Statusabfrage. Das Öffnen der App schaltet keine Leuchten und ändert keinen Sollwert. Bei einer laufenden Aufnahme führt **Zur Sitzung** direkt zum Lernmodus.
+
+Über das **Zahnrad oben rechts → Experten** erreichst du **Alle Funktionen**, **Anlagen**, **Live-Bus**, **Lernen** und **OTA & Cloud**. Dort kannst du auch das Gateway wechseln. Der Zurück-Pfeil in den Werkzeugen oder die Android-Zurück-Geste führt zur Übersicht. Beim Wechsel aus der Bedienung in ein anderes Werkzeug endet die Steuerverbindung. Eine aktive Lesesitzung läuft weiter.
+
+Die Übersicht zeigt die Bereiche in dieser Reihenfolge, auf breiten Displays zeilenweise in zwei Spalten.
+
+1. Wohnzimmer & Küche mit einem Istwert, einem Regler und zwei getrennten Lichtschaltern
+2. Schlafzimmer
+3. Flur mit Flur 1 und Flur 2
+4. Gäste-WC
+5. Bad
+6. Arbeitszimmer
+
+Tippe bei **Wohnzimmer & Küche** auf den gemeinsamen Titel für den Bereich mit dem Istwert und auf den jeweiligen Raumnamen beim Licht für die Einzelzuordnung. Die App verwendet bevorzugt die vorhandene Wohnzimmer-Zuordnung für den Istwert und den Regler. Fehlt eine davon, nutzt sie die entsprechende Küchenzuordnung. Sollwert und Verschiebung gehören immer zum selben Regler. Sind beide Räume eingerichtet, bleiben die weiteren Zuordnungen über den jeweiligen Raumnamen erreichbar. Die Anzeige ändert weder gespeicherte Adressen noch Schreibfreigaben.
+
 ## InSideControl nach einem Routerwechsel finden
 
 1. Das Smartphone mit dem Heim-WLAN verbinden. WLAN und Ethernet-Anschluss des Gateways müssen für die lokale Multicast-Suche zur selben Multicast-Domäne gehören. Die sichtbaren LEDs für LAN und KNX geben Hinweise auf Verbindung und Busspannung.
@@ -54,11 +71,11 @@ Die UTF-8-Datei `knx-bus-…txt` enthält Ortszeiten, Quell- und Gruppenadressen
 
 Der Speicher umfasst die letzten 2.000 Telegramme und Marken zusammen. Verdrängte Einträge werden gezählt. Der Live-Bus zeigt die jüngsten 120 Telegramme an. App-Neustart, Gateway-Wechsel und **Leeren** verwerfen das Protokoll im Arbeitsspeicher. Die App lädt es nicht in die Cloud. Beim Teilen entsteht eine Kopie im privaten App-Cache. Beim nächsten Teilen werden Kopien älter als 24 Stunden entfernt und höchstens 16 Kopien behalten. Bereits gespeicherte oder geteilte Dateien bleiben beim Empfänger.
 
-**OTA & Cloud → Diagnose-Protokoll → Datei exportieren** erstellt separat eine gefilterte Übersicht der App-Ereignisse ohne Freitext, Anmeldedaten oder Stacktraces. Für die Auswertung einer Regleränderung ist das Busprotokoll entscheidend.
+**Zahnrad → OTA & Cloud → Diagnose-Protokoll → Datei exportieren** erstellt separat eine gefilterte Übersicht der App-Ereignisse ohne Freitext, Anmeldedaten oder Stacktraces. Für die Auswertung einer Regleränderung ist das Busprotokoll entscheidend.
 
 ## Kompaktliste ab 1.4
 
-**Bedienen** zeigt Küche, Wohnzimmer, Gäste-WC, Bad, Schlafzimmer, Arbeitszimmer und zwei Flure. Auf breiten Displays stehen je vier Räume nebeneinander in zwei Spalten. Beide Flure haben nur einen Lichtschalter. Über **⋮ → Alle Funktionen** bleiben Dimmer, Rollläden und die vollständige Liste aller Zuordnungen erreichbar.
+Über **Zahnrad → Alle Funktionen** bleiben Dimmer, Rollläden und die vollständige Liste aller Zuordnungen erreichbar.
 
 1. Unter **Lernen** eine beobachtete Gruppenadresse zuordnen und speichern. Für die Kompaktliste sind die Funktionstypen **Licht schalten**, **Temperatur** (Istwert) und **Solltemperatur** (absoluter Sollwert) vorgesehen. Anschließend die Lesesitzung beenden.
 2. Unter **Bedienen** auf einen Raumnamen tippen und **Licht**, **Isttemperatur** oder **Solltemperatur** auswählen. Das Plus im Licht- oder Sollwertfeld öffnet die passende Auswahl direkt. Gleiche Raumnamen stehen oben. Auch anders benannte Zuordnungen lassen sich auswählen. Ein Tipp auf den Eintrag mit Name und Gruppenadresse stellt die Verknüpfung her. Bereits belegte Adressen sind gekennzeichnet.
@@ -70,7 +87,7 @@ Der Speicher umfasst die letzten 2.000 Telegramme und Marken zusammen. Verdräng
 ## Alle Funktionen ab 1.3
 
 1. Unter **Lernen** eine Gruppenadresse beobachten und mit Raum, Name und Funktion speichern. Befehlsadressen durch gezieltes Betätigen des Wandtasters prüfen. Eine Rückmeldung des Aktors kann ebenfalls wie ein Schreibtelegramm aussehen. Die App kann diese Rollen ohne Projektdatei nicht sicher unterscheiden.
-2. Die Lesesitzung beenden und **Bedienen** öffnen. Bereits gespeicherte Zuordnungen aus 1.2 bleiben erhalten und starten gesperrt. Die Raumfilter unter **⋮ → Alle Funktionen** zeigen zusammengehörige Bedienfelder. Für Fahrt, Stopp und Position denselben Raum und Namen mit jeweils einer eigenen Adresse verwenden.
+2. Die Lesesitzung beenden und **Bedienen** öffnen. Bereits gespeicherte Zuordnungen aus 1.2 bleiben erhalten und starten gesperrt. Die Raumfilter unter **Zahnrad → Alle Funktionen** zeigen zusammengehörige Bedienfelder. Für Fahrt, Stopp und Position denselben Raum und Namen mit jeweils einer eigenen Adresse verwenden.
 3. **Freigeben** öffnet die Prüfung von Adresse, Gateway und Datenpunkttyp. Nur geprüfte Befehlsadressen freigeben. Unbekannte Typen, widersprüchliche Datenlängen, Messwerte und Adressen ohne beobachtetes Schreibtelegramm bleiben gesperrt. Die Freigabe lässt sich widerrufen. Änderungen der Zuordnung, Entfernen oder Löschen der zugehörigen Beobachtung heben sie auf.
 4. Über **Verbinden** den lokalen Tunnel öffnen. Erst die Bedienknöpfe lösen echte Gruppenbefehle aus. Bei Schiebereglern und Sollwerten erst den Wert wählen, dann **Senden** drücken. Beim Verbinden werden nur Leseanfragen gesendet. Das Öffnen eines Raums und Freigeben senden keine Gruppenwerte.
 
@@ -83,7 +100,7 @@ Der Speicher umfasst die letzten 2.000 Telegramme und Marken zusammen. Verdräng
 
 Die Bedienung braucht einen klassischen KNXnet/IP-Tunnel im selben privaten WLAN- oder LAN-Subnetz. Die App prüft die gespeicherten Hardwarekennungen anhand einer neuen Gerätebeschreibung. Das ersetzt keine Authentifizierung. Nur im eigenen vertrauenswürdigen Heimnetz verwenden. Für KNX IP Secure und reine Routing-Schnittstellen gibt es keine Schreibfunktion.
 
-Bei App-Wechsel, Displaysperre, Verlassen des Tabs oder nach 30 Minuten endet die Steuerverbindung. Der unabhängige Lesedienst kann weiterhin im Hintergrund laufen, wenn der Lesemodus gewählt ist. Die App sendet keine Befehle automatisch erneut. Eine positive Übertragungsbestätigung belegt keinen mechanischen Endzustand. Die angezeigten Werte stammen vom Bus, der Zeitstempel gibt die letzte Beobachtung an. Bei unklarer Übertragung zuerst die tatsächliche Wirkung prüfen. Bei Rollläden den Wandtaster zum Anhalten erreichbar halten. Ein Stoppbefehl kann im Stillstand einen kurzen Schritt auslösen.
+Bei App-Wechsel, Displaysperre, Verlassen der Bedienung oder nach 30 Minuten endet die Steuerverbindung. Der unabhängige Lesedienst kann weiterhin im Hintergrund laufen, wenn der Lesemodus gewählt ist. Die App sendet keine Befehle automatisch erneut. Eine positive Übertragungsbestätigung belegt keinen mechanischen Endzustand. Die angezeigten Werte stammen vom Bus, der Zeitstempel gibt die letzte Beobachtung an. Bei unklarer Übertragung zuerst die tatsächliche Wirkung prüfen. Bei Rollläden den Wandtaster zum Anhalten erreichbar halten. Ein Stoppbefehl kann im Stillstand einen kurzen Schritt auslösen.
 
 ## Lernen und Hintergrundbetrieb ab 1.2
 
@@ -111,7 +128,7 @@ Für lange Aufnahmen das Telefon im Heim-WLAN lassen und am besten laden. Der Di
 | Controller-Hinweise | Hinweise aus mDNS, SSDP oder der gezielten TCP-/HTTP-Prüfung ohne bestätigte KNX-Antwort. |
 | Gespeicherte Geräte | Lokal oder in der Cloud gespeicherte Einträge ohne Bestätigung im aktuellen Lauf. |
 
-Unter **OTA & Cloud → Diagnose-Protokoll** stehen das gewählte Interface, das Subnetz und die Scanstatistik. Fehler enthalten den betroffenen Schritt und nach Möglichkeit die Fehlerklasse. Das Protokoll enthält lokale Netzwerkdaten. Vor dem Teilen prüfen.
+Unter **Zahnrad → OTA & Cloud → Diagnose-Protokoll** stehen das gewählte Interface, das Subnetz und die Scanstatistik. Fehler enthalten den betroffenen Schritt und nach Möglichkeit die Fehlerklasse. Das Protokoll enthält lokale Netzwerkdaten. Vor dem Teilen prüfen.
 
 ## Suchverfahren und Grenzen
 

@@ -1,6 +1,7 @@
 package de.cekay.mertenknx.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -72,6 +74,7 @@ internal fun RoomDashboard(
     devices: List<DiscoveredKnxDevice>,
     state: ControlState,
     actions: DashboardActions,
+    onExpert: (ExpertPage) -> Unit = {},
     onLearn: () -> Unit
 ) {
     var details by rememberSaveable { mutableStateOf(false) }
@@ -81,7 +84,7 @@ internal fun RoomDashboard(
             TextButton(onClick = { details = false }, modifier = Modifier.testTag("dashboard.back")) {
                 Icon(Icons.Default.Home, null)
                 Spacer(Modifier.width(6.dp))
-                Text("Zur Kompaktliste")
+                Text("Zur Bedienübersicht")
             }
             ControlScreen(Modifier.weight(1f), devices, state, actions, onLearn)
         }
@@ -110,14 +113,14 @@ internal fun RoomDashboard(
     }
     val onReview: (ControlItem) -> Unit = { draft = null; review = it.assignment }
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        DashboardHeader(devices, state, actions, onLearn) { details = true }
+        DashboardHeader(devices, state, actions, onExpert, onLearn) { details = true }
         if (state.connected && state.active && state.items.isNotEmpty() && !state.blocked) {
             StatusBar(state, online, actions::refresh)
         }
         val notice = when {
             state.blocked -> "Zum Einrichten oder Schalten zuerst die Lesesitzung beenden."
             state.loading -> null
-            gateway == null -> "Wähle ein Gateway oder starte die Suche unter „Anlagen“."
+            gateway == null -> "Wähle dein Gateway im Expertenmenü oder suche dort unter „Anlagen“."
             state.busyAddress != null -> "Sende an ${state.busyAddress} …"
             !state.active && state.status.isNotBlank() -> listOfNotNull(state.status, state.message).joinToString(" ")
             !state.message.isNullOrBlank() -> state.message
@@ -133,49 +136,43 @@ internal fun RoomDashboard(
         }
         BoxWithConstraints(Modifier.widthIn(max = 920.dp).fillMaxWidth().weight(1f)) {
             val scale = LocalDensity.current.fontScale
-            val wide = maxWidth >= 668.dp * scale.coerceIn(1f, 1.3f)
-            val columns = HomeRoom.entries.chunked(if (wide) 4 else 8)
-            val width = if (wide) (maxWidth - 32.dp) / 2 else maxWidth - 20.dp
-            val stacked = width < 283.dp || (scale > 1.12f && width < 315.dp * scale)
-            val icons = width >= 352.dp * scale.coerceAtLeast(1f) || stacked
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    columns.forEach { rooms ->
-                        Column(Modifier.weight(1f)) {
-                            RoomLabels(stacked)
-                            rooms.chunked(4).forEach { section ->
-                                Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(horizontal = 8.dp)) {
-                                        section.forEachIndexed { index, room ->
-                                            if (index != 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                                            key(room) {
-                                                val target = state.target(room)
-                                                val light = state.linked(room, RoomSlot.LIGHT)
-                                                val pending = validDraft?.takeIf { it.room == room }
-                                                RoomLine(
-                                                    room, state, light, target, pending?.value, icons, stacked,
-                                                    editable, online, openSetup, onReview,
-                                                    onSwitch = { item, value ->
-                                                        if (value == null) chooseLight = room
-                                                        else actions.sendBound(room, RoomSlot.LIGHT, item, value)
-                                                    },
-                                                    onChange = { value ->
-                                                        if (target != null) draft = Draft(room, target, value)
-                                                    }
-                                                )
-                                                val command = target?.command
-                                                val value = pending?.toSend
-                                                if (pending != null && command != null && value != null) {
-                                                    ConfirmTarget(pending, online, { draft = null }) {
-                                                        draft = null
-                                                        actions.sendBound(room, pending.target.slot, command, value)
-                                                    }
-                                                }
+            val columns = if (maxWidth >= 710.dp * scale.coerceIn(1f, 1.25f)) 2 else 1
+            val cellWidth = (maxWidth - 24.dp - 12.dp * (columns - 1)) / columns
+            val stacked = cellWidth < 326.dp * scale.coerceAtLeast(1f)
+            val icons = cellWidth >= 386.dp * scale.coerceAtLeast(1f) || stacked
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                dashboardRooms.chunked(columns).forEach { groups ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        groups.forEach { group ->
+                            key(group) {
+                                val controller = state.climateRoom(group, RoomSlot.TARGET)
+                                val target = state.target(controller)
+                                val pending = validDraft?.takeIf { it.room == controller }
+                                Surface(Modifier.weight(1f).testTag("home.group.$group"),
+                                    shape = RoundedCornerShape(19.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                                    Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                        RoomLine(group, state, controller, target, pending?.value, icons, stacked,
+                                            editable, online, openSetup, onReview,
+                                            onSwitch = { room, item, value ->
+                                                if (value == null) chooseLight = room
+                                                else actions.sendBound(room, RoomSlot.LIGHT, item, value)
+                                            },
+                                            onChange = { value ->
+                                                if (target != null) draft = Draft(controller, target, value)
+                                            })
+                                        val command = target?.command
+                                        val value = pending?.toSend
+                                        if (pending != null && command != null && value != null) {
+                                            ConfirmTarget(pending, online, { draft = null }) {
+                                                draft = null
+                                                actions.sendBound(controller, pending.target.slot, command, value)
                                             }
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(9.dp))
                             }
                         }
                     }
@@ -259,7 +256,7 @@ private fun StatusBar(state: ControlState, enabled: Boolean, refresh: () -> Unit
             Text(label, Modifier.weight(1f, fill = false),
                 color = if (!sync.running && missing > 0) colors.tertiary else colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium)
-            if (total > 0) Icon(Icons.Default.KeyboardArrowRight, null, modifier = Modifier.size(18.dp))
+            if (total > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, modifier = Modifier.size(18.dp))
         }
         TextButton(onClick = refresh, enabled = enabled, modifier = Modifier.testTag("home.refresh")) {
             Icon(Icons.Default.Refresh, null, Modifier.size(17.dp))
@@ -312,9 +309,8 @@ private fun StatusBar(state: ControlState, enabled: Boolean, refresh: () -> Unit
 @Composable
 private fun DashboardHeader(
     devices: List<DiscoveredKnxDevice>, state: ControlState, actions: ControlActions,
-    onLearn: () -> Unit, onDetails: () -> Unit
+    onExpert: (ExpertPage) -> Unit, onLearn: () -> Unit, onDetails: () -> Unit
 ) {
-    var menu by remember { mutableStateOf(false) }
     val lights = HomeRoom.entries.map { state.lightReading(it) }.filter { !it.stale && it.value == 1 }
     val count = lights.size
     val star = if (lights.any { it.commanded }) "*" else ""
@@ -323,7 +319,7 @@ private fun DashboardHeader(
         state.connected && count > 0 -> if (count == 1) "1 Licht an$star" else "$count Lichter an$star"
         state.connected -> "Verbunden"
         state.active -> "Verbinde …"
-        else -> state.gateway?.ipAddress ?: "Gateway wählen"
+        else -> if (state.gateway == null) "Gateway wählen" else "Nicht verbunden"
     }
     Row(Modifier.widthIn(max = 920.dp).fillMaxWidth().padding(start = 13.dp, end = 3.dp, top = 5.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -332,9 +328,9 @@ private fun DashboardHeader(
             Icon(Icons.Default.Home, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
         }
         Spacer(Modifier.width(9.dp))
-        Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { menu = true }
+        Column(Modifier.weight(1f)
             .heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-            Text("Zuhause", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
+            Text("Zuhause", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 22.sp)
             Text(subtitle, style = MaterialTheme.typography.bodySmall,
                 color = if (state.connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -349,36 +345,18 @@ private fun DashboardHeader(
                 Text("Verbinden")
             }
         }
-        Box {
-            IconButton(onClick = { menu = true }, modifier = Modifier.testTag("home.menu")) {
-                Icon(Icons.Default.MoreVert, "Ansicht und Gateway")
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Alle Funktionen") }, onClick = { menu = false; onDetails() },
-                    modifier = Modifier.testTag("home.details"))
-                DropdownMenuItem(text = { Text("Lernen öffnen") }, onClick = { menu = false; onLearn() })
-                if (devices.isNotEmpty()) HorizontalDivider()
+        ExpertMenu(onExpert, onDetails) { dismiss ->
+            if (devices.isNotEmpty()) {
+                HorizontalDivider()
+                Text("Gateway", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 devices.forEach { device ->
                     DropdownMenuItem(
                         text = { Text("${device.ipAddress} · ${device.friendlyName}") },
                         leadingIcon = if (device.id == state.gateway?.id) { { Icon(Icons.Default.Done, null) } } else null,
                         enabled = !state.active && !state.blocked,
-                        onClick = { menu = false; actions.select(device) })
+                        onClick = { dismiss(); actions.select(device) })
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RoomLabels(stacked: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-            ProvideTextStyle(MaterialTheme.typography.labelMedium) {
-                Text("Raum · Istwert", Modifier.weight(1f))
-                if (!stacked) Box(Modifier.width(146.dp), contentAlignment = Alignment.Center) { Text("Sollwert") }
-                Box(Modifier.width(54.dp), contentAlignment = Alignment.Center) { Text("Licht") }
             }
         }
     }
@@ -401,126 +379,169 @@ private fun ConfirmTarget(draft: Draft, online: Boolean, cancel: () -> Unit, sen
 
 @Composable
 private fun RoomLine(
-    room: HomeRoom, state: ControlState, light: ControlItem?, target: Target?, draft: Int?,
+    group: HomeRoom, state: ControlState, controller: HomeRoom, target: Target?, draft: Int?,
     icons: Boolean, stacked: Boolean, editable: Boolean, online: Boolean,
     setup: (HomeRoom, RoomSlot?) -> Unit, review: (ControlItem) -> Unit,
-    onSwitch: (ControlItem, Int?) -> Unit, onChange: (Int) -> Unit
+    onSwitch: (HomeRoom, ControlItem, Int?) -> Unit, onChange: (Int) -> Unit
 ) {
-    val actual = state.linked(room, RoomSlot.ACTUAL)
-    val heat = state.linked(room, RoomSlot.HEAT)
+    val lights = group.lightRooms()
+    val paired = lights.size == 2
     val color = MaterialTheme.colorScheme
-    val reading = state.lightReading(room)
-    val last = reading.value
-    val lit = last == 1 && !reading.stale
     val thermometer: @Composable () -> Unit = {
-        TemperaturePad(room, state, target, draft, editable, online, onChange) {
+        TemperaturePad(controller, state, target, draft, editable, online, onChange) {
             val command = target?.command
             when {
-                target == null -> setup(room, RoomSlot.TARGET)
+                target == null -> setup(controller, RoomSlot.TARGET)
                 command != null && (command.approved != null || command.options.isNotEmpty()) -> review(command)
-                else -> setup(room, null)
+                else -> setup(controller, null)
             }
         }
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = if (room.climate) 62.dp else 53.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).testTag("home.setup.$room")
-            .clickable(enabled = editable, onClickLabel = "${room.label} zuordnen", role = Role.Button) {
-                setup(room, null)
-            }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (icons) {
-                Box(Modifier.size(32.dp).background(if (lit) sun.copy(alpha = .17f) else color.surfaceVariant,
-                    RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
-                    RoomIcon(room, if (lit) sun else color.onSurfaceVariant, Modifier.size(20.dp))
+    if (group.climate) {
+        val actualRoom = state.climateRoom(group, RoomSlot.ACTUAL)
+        val actual = state.linked(actualRoom, RoomSlot.ACTUAL)
+        val heatRoom = state.climateRoom(group, RoomSlot.HEAT)
+        val heat = state.linked(heatRoom, RoomSlot.HEAT)
+        val title = if (paired) "Wohnzimmer & Küche" else group.label
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                .testTag(if (paired) "home.shared" else "home.setup.$group")
+                .clickable(enabled = editable, onClickLabel = "$title zuordnen", role = Role.Button) {
+                    setup(actualRoom, null)
+                }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (icons || paired && !stacked) {
+                    Box(Modifier.size(30.dp).background(color.surfaceVariant, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center) {
+                        RoomIcon(group, color.onSurfaceVariant, Modifier.size(19.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
                 }
-                Spacer(Modifier.width(6.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(room.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 17.sp)
-                if (room.climate) {
+                Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                    Text(title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 18.sp)
                     val value = actual?.current?.let { degrees(it) + "C" }
                         ?: if (actual == null) "+ Istwert" else "– °C"
                     TemperatureReading(value, actual?.temperatureReceivedAtMs,
                         style = LocalTextStyle.current.copy(fontSize = 13.sp, lineHeight = 17.sp),
                         color = if (actual == null) color.secondary else color.onSurfaceVariant,
-                        modifier = Modifier.testTag("home.actual.$room"))
+                        modifier = Modifier.testTag("home.actual.$actualRoom"))
                     if (heat != null) {
                         val percent = heat.current?.takeIf { it in 0..100 }?.let { "$it %" } ?: "–"
                         Text("Stellwert $percent", fontSize = 11.sp, lineHeight = 14.sp,
-                            color = color.tertiary, modifier = Modifier.testTag("home.heat.$room"))
+                            color = color.tertiary, modifier = Modifier.testTag("home.heat.$heatRoom"))
                     }
                 }
             }
+            if (!stacked) thermometer()
+            if (!paired) LightSwitch(group, state, editable, online, setup, review, onSwitch)
         }
-        if (room.climate && !stacked) thermometer()
-        val approved = light?.approved == ControlKind.SWITCH && ControlKind.SWITCH in light.options
-        val source = when {
-            reading.stale -> listOfNotNull("veraltet", reading.seen).joinToString(", ")
-            reading.commanded -> "letzter Befehl"
-            reading.separate -> "Rückmeldung"
-            else -> "letzter Buswert"
+        if (stacked) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Sollwert", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                thermometer()
+            }
         }
-        val value = when (last) {
-            1 -> "Ein"
-            0 -> "Aus"
-            else -> "?"
-        }
-        val label = when {
-            light == null -> "Licht zuordnen"
-            last == null -> "Lichtzustand unklar"
-            else -> "Licht $value, $source"
-        } + when {
-            light == null -> ""
-            !approved -> ", gesperrt, Freigabe prüfen"
-            reading.stale || last == null -> ", Befehl wählen"
-            else -> ""
-        }
-        Box(modifier = Modifier.width(54.dp).height(48.dp).clip(RoundedCornerShape(16.dp))
-            .testTag("home.light.$room")
-            .semantics { contentDescription = "${room.label} · $label" }
-            .clickable(enabled = if (approved) online else editable, role = Role.Button) {
-                when {
-                    light == null -> setup(room, RoomSlot.LIGHT)
-                    ControlKind.SWITCH !in light.options -> setup(room, null)
-                    !approved -> review(light)
-                    else -> onSwitch(light, last?.takeUnless { reading.stale }?.let { 1 - it })
-                }
-            }, contentAlignment = Alignment.Center) {
-            when {
-                light == null -> Box(Modifier.size(50.dp, 32.dp).background(color.surfaceVariant, CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Add, null, tint = color.secondary, modifier = Modifier.size(19.dp))
-                }
-                !approved || reading.stale || last == null -> {
-                    val uncertain = reading.stale || last == null
-                    val tint = if (uncertain) color.onTertiaryContainer else color.onSurfaceVariant
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.size(54.dp, 32.dp).background(
-                            if (uncertain) color.tertiaryContainer else color.surfaceVariant, CircleShape)) {
-                        if (!approved) Icon(Icons.Default.Lock, null, tint = tint, modifier = Modifier.size(13.dp))
-                        Text(if (reading.stale && last != null) "$value?" else value,
-                            color = tint, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        if (paired) HorizontalDivider(color = color.outlineVariant)
+    }
+    if (paired) {
+        val labelAndSwitch: @Composable (HomeRoom) -> Unit = { room ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).testTag("home.setup.$room")
+                    .clickable(enabled = editable, role = Role.Button,
+                        onClickLabel = "${room.label} zuordnen") { setup(room, null) }
+                    .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!group.climate) {
+                        RoomIcon(room, color.onSurfaceVariant, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
                     }
+                    Text(room.label, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 16.sp)
                 }
-                else -> {
-                    val alpha = if (online) 1f else .52f
-                    Box(Modifier.size(52.dp, 32.dp).background(
-                        (if (lit) sun else color.outline).copy(alpha = alpha), CircleShape).padding(3.dp),
-                        contentAlignment = if (lit) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Box(Modifier.size(26.dp).background(Color.White.copy(alpha = alpha), CircleShape),
-                            contentAlignment = Alignment.Center) {
-                            BulbIcon(if (lit) ink else Color(0xFF3B4D59), Modifier.size(17.dp))
-                        }
-                    }
-                    if (reading.commanded) Text("*", Modifier.align(Alignment.TopEnd), color = color.tertiary)
-                }
+                LightSwitch(room, state, editable, online, setup, review, onSwitch)
+            }
+        }
+        if (stacked) {
+            lights.forEach { labelAndSwitch(it) }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { labelAndSwitch(lights.first()) }
+                VerticalDivider(Modifier.padding(horizontal = 8.dp).height(24.dp), color = color.outlineVariant)
+                Box(Modifier.weight(1f)) { labelAndSwitch(lights.last()) }
             }
         }
     }
-    if (room.climate && stacked) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Sollwert", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-            thermometer()
+}
+
+@Composable
+private fun LightSwitch(
+    room: HomeRoom, state: ControlState, editable: Boolean, online: Boolean,
+    setup: (HomeRoom, RoomSlot?) -> Unit, review: (ControlItem) -> Unit,
+    onSwitch: (HomeRoom, ControlItem, Int?) -> Unit
+) {
+    val color = MaterialTheme.colorScheme
+    val light = state.linked(room, RoomSlot.LIGHT)
+    val reading = state.lightReading(room)
+    val last = reading.value
+    val lit = last == 1 && !reading.stale
+    val approved = light?.approved == ControlKind.SWITCH && ControlKind.SWITCH in light.options
+    val source = when {
+        reading.stale -> listOfNotNull("veraltet", reading.seen).joinToString(", ")
+        reading.commanded -> "letzter Befehl"
+        reading.separate -> "Rückmeldung"
+        else -> "letzter Buswert"
+    }
+    val value = when (last) {
+        1 -> "Ein"
+        0 -> "Aus"
+        else -> "?"
+    }
+    val label = when {
+        light == null -> "Licht zuordnen"
+        last == null -> "Lichtzustand unklar"
+        else -> "Licht $value, $source"
+    } + when {
+        light == null -> ""
+        !approved -> ", gesperrt, Freigabe prüfen"
+        reading.stale || last == null -> ", Befehl wählen"
+        else -> ""
+    }
+    Box(modifier = Modifier.width(54.dp).height(48.dp).clip(RoundedCornerShape(16.dp))
+        .testTag("home.light.$room")
+        .semantics { contentDescription = "${room.label} · $label" }
+        .clickable(enabled = if (approved) online else editable, role = Role.Button) {
+            when {
+                light == null -> setup(room, RoomSlot.LIGHT)
+                ControlKind.SWITCH !in light.options -> setup(room, null)
+                !approved -> review(light)
+                else -> onSwitch(room, light, last?.takeUnless { reading.stale }?.let { 1 - it })
+            }
+        }, contentAlignment = Alignment.Center) {
+        when {
+            light == null -> Box(Modifier.size(50.dp, 32.dp).background(color.surfaceVariant, CircleShape),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Add, null, tint = color.secondary, modifier = Modifier.size(19.dp))
+            }
+            !approved || reading.stale || last == null -> {
+                val uncertain = reading.stale || last == null
+                val tint = if (uncertain) color.onTertiaryContainer else color.onSurfaceVariant
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.size(54.dp, 32.dp).background(
+                        if (uncertain) color.tertiaryContainer else color.surfaceVariant, CircleShape)) {
+                    if (!approved) Icon(Icons.Default.Lock, null, tint = tint, modifier = Modifier.size(13.dp))
+                    Text(if (reading.stale && last != null) "$value?" else value,
+                        color = tint, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+            }
+            else -> {
+                val alpha = if (online) 1f else .52f
+                Box(Modifier.size(52.dp, 32.dp).background(
+                    (if (lit) sun else color.outline).copy(alpha = alpha), CircleShape).padding(3.dp),
+                    contentAlignment = if (lit) Alignment.CenterEnd else Alignment.CenterStart) {
+                    Box(Modifier.size(26.dp).background(Color.White.copy(alpha = alpha), CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        BulbIcon(if (lit) ink else Color(0xFF3B4D59), Modifier.size(17.dp))
+                    }
+                }
+                if (reading.commanded) Text("*", Modifier.align(Alignment.TopEnd), color = color.tertiary)
+            }
         }
     }
 }
@@ -554,11 +575,12 @@ private fun TemperaturePad(
     val marker = if (target.slot == RoomSlot.TARGET && draft == null && current != null &&
         command.assignment.address in state.lastCommands) "*" else ""
     Box(modifier, contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxWidth().height(38.dp).background(tint.copy(alpha = .12f), shape))
+        Box(Modifier.fillMaxWidth().height(42.dp).background(tint.copy(alpha = .08f), shape))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             for (sign in listOf(-1, 1)) {
                 if (sign == 1) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Soll", fontSize = 10.sp, lineHeight = 12.sp, color = tint)
                         Text(value?.let { degrees(it) + marker } ?: "?", fontWeight = FontWeight.SemiBold,
                             color = tint, fontSize = 14.sp, lineHeight = 17.sp,
                             modifier = Modifier.testTag("home.value.$room").semantics {

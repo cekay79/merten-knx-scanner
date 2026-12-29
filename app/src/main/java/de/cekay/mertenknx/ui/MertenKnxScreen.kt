@@ -4,10 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.ClipData
@@ -38,6 +37,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -45,7 +47,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
@@ -61,8 +62,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -75,7 +74,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,7 +82,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,6 +107,51 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun KnxNavigation(
+    uiState: KnxScannerUiState,
+    snackbarHostState: SnackbarHostState,
+    content: @Composable (ExpertPage?, PaddingValues, (ExpertPage) -> Unit) -> Unit
+) {
+    // Cold starts always show the overview, including while a foreground recording is active.
+    // Keep an open expert tool across a rotation or a trip to the Android installer.
+    var expert by rememberSaveable { mutableStateOf<ExpertPage?>(null) }
+    BackHandler(enabled = expert != null) { expert = null }
+    Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            expert?.let { page ->
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                    navigationIcon = {
+                        IconButton(onClick = { expert = null }, modifier = Modifier.testTag("expert.back")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zur Bedienübersicht")
+                        }
+                    },
+                    title = {
+                        Column(Modifier.testTag("expert.title")) {
+                            Text(page.label, style = MaterialTheme.typography.titleLarge)
+                            val sub = when {
+                                page == ExpertPage.DEVICES && uiState.isScanning -> "Anlagen werden gesucht …"
+                                page == ExpertPage.DEVICES && uiState.showingInventory -> "Gespeicherte Geräte · unbestätigt"
+                                page == ExpertPage.DEVICES -> "${uiState.devices.size} gefunden · ${uiState.lanSnapshot.transportLabel}"
+                                uiState.isBusMonitorRunning && page != ExpertPage.OTA -> "Lesesitzung aktiv"
+                                else -> "Experten · v${BuildConfig.VERSION_NAME}"
+                            }
+                            Text(sub, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    actions = { ExpertMenu(onExpert = { expert = it }) }
+                )
+            }
+        }
+    ) { innerPadding ->
+        content(expert, innerPadding) { expert = it }
+    }
+}
+
+@Composable
 fun MertenKnxScreen(
     activity: Activity,
     vm: KnxScannerViewModel = viewModel()
@@ -121,7 +163,6 @@ fun MertenKnxScreen(
     val cloudCount by RemoteDebugLogger.cloudSyncedCount.collectAsStateWithLifecycle()
 
     val learning by vm.bus.state.collectAsStateWithLifecycle()
-    var selectedTab by rememberSaveable { mutableIntStateOf(if (learning.active) 3 else 0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -162,106 +203,9 @@ fun MertenKnxScreen(
     LogExportHost(vm.exports) { message ->
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
-    Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            if (selectedTab != 4) TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                title = {
-                    Column {
-                        Text(
-                            text = "Merten KNX Scanner",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        val mertenCount = uiState.devices.count {
-                            it.matchTier != MertenMatchTier.STANDARD_KNX_GATEWAY
-                        }
-                        Text(
-                            text = when {
-                                uiState.isScanning -> "Suche Merten KNX im Netzwerk..."
-                                uiState.showingInventory -> "Gespeicherte Geräte · aktuell unbestätigt"
-                                mertenCount > 0 -> "$mertenCount Merten/OEM-Anlage(n) erkannt • v${BuildConfig.VERSION_NAME}"
-                                uiState.devices.isNotEmpty() -> "${uiState.devices.size} KNX-Gateway(s) erkannt • v${BuildConfig.VERSION_NAME}"
-                                else -> "Build #${BuildConfig.VERSION_CODE} • ${uiState.lanSnapshot.transportLabel}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                actions = {
-                    FilledTonalButton(
-                        onClick = {
-                            selectedTab = 0
-                            vm.startAutomaticScan()
-                        },
-                        enabled = !uiState.isScanning,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        if (uiState.isScanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Scan",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (uiState.isScanning) "Scannt..." else "Scan")
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Search, contentDescription = "Scanner") },
-                    label = { Text("Anlagen") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.PlayArrow, contentDescription = "Live-Bus") },
-                    label = {
-                        Text(
-                            if (uiState.isBusMonitorRunning) "Bus LIVE"
-                            else "Live-Bus"
-                        )
-                    }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.Star, contentDescription = null) },
-                    label = { Text("Lernen") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text("Bedienen") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Cloud & OTA") },
-                    label = { Text("OTA & Cloud", maxLines = 2) }
-                )
-            }
-        }
-    ) { innerPadding ->
-        when (selectedTab) {
-            0 -> DiscoveryTabContent(
+    KnxNavigation(uiState, snackbarHostState) { expert, innerPadding, navigate ->
+        when (expert) {
+            ExpertPage.DEVICES -> DiscoveryTabContent(
                 modifier = Modifier.padding(innerPadding),
                 uiState = uiState,
                 onStartScan = { vm.startAutomaticScan() },
@@ -269,7 +213,7 @@ fun MertenKnxScreen(
                 onManualIpChanged = { vm.updateManualTargetIp(it) },
                 onTestTunnel = { vm.runTunnelHandshakeTest(it) },
                 onOpenBusMonitor = { device ->
-                    selectedTab = 1
+                    navigate(ExpertPage.LIVE)
                     if (learning.active && learning.gateway?.id != device.id) {
                         scope.launch { snackbarHostState.showSnackbar("Bitte die laufende Sitzung zuerst beenden.") }
                     } else vm.startBusMonitor(device)
@@ -289,7 +233,7 @@ fun MertenKnxScreen(
                 }
             )
 
-            1 -> BusMonitorTabContent(
+            ExpertPage.LIVE -> BusMonitorTabContent(
                 modifier = Modifier.padding(innerPadding),
                 uiState = uiState,
                 onSelectDevice = { vm.selectMonitorDevice(it) },
@@ -301,12 +245,12 @@ fun MertenKnxScreen(
                 onMark = vm.bus::mark,
                 onExport = { vm.exports.showBus(vm.bus.busLog()) },
                 onTriggerScan = {
-                    selectedTab = 0
+                    navigate(ExpertPage.DEVICES)
                     vm.startAutomaticScan()
                 }
             )
 
-            4 -> {
+            null -> {
                 val controlState by vm.controls.state.collectAsStateWithLifecycle()
                 DisposableEffect(lifecycleOwner, vm.controls) {
                     val lifecycle = lifecycleOwner.lifecycle
@@ -325,18 +269,19 @@ fun MertenKnxScreen(
                     devices = uiState.devices,
                     state = controlState,
                     actions = vm.controls,
-                    onLearn = { selectedTab = 3 }
+                    onExpert = navigate,
+                    onLearn = { navigate(ExpertPage.LEARN) }
                 )
             }
 
-            3 -> LearningScreen(
+            ExpertPage.LEARN -> LearningScreen(
                 modifier = Modifier.padding(innerPadding),
                 devices = uiState.devices,
                 state = learning,
                 actions = vm.bus
             )
 
-            2 -> OtaAndCloudTabContent(
+            ExpertPage.OTA -> OtaAndCloudTabContent(
                 modifier = Modifier.padding(innerPadding),
                 activity = activity,
                 uiState = uiState,
@@ -477,7 +422,7 @@ private fun LanOverviewCard(
                             .size(10.dp)
                             .clip(CircleShape)
                             .background(
-                                if (lan.isConnectedToLan) Color(0xFF10B981)
+                                if (lan.isConnectedToLan) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.error
                             )
                     )
@@ -648,9 +593,9 @@ private fun DiscoveredDeviceCard(
     }
 
     val accentColor = when (device.matchTier) {
-        MertenMatchTier.MERTEN_DIRECT -> Color(0xFF10B981)
-        MertenMatchTier.MERTEN_OEM_COMPATIBLE -> Color(0xFF38BDF8)
-        MertenMatchTier.STANDARD_KNX_GATEWAY -> Color(0xFF94A3B8)
+        MertenMatchTier.MERTEN_DIRECT -> MaterialTheme.colorScheme.primary
+        MertenMatchTier.MERTEN_OEM_COMPATIBLE -> MaterialTheme.colorScheme.secondary
+        MertenMatchTier.STANDARD_KNX_GATEWAY -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Card(
@@ -669,7 +614,7 @@ private fun DiscoveredDeviceCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = accentColor.copy(alpha = 0.18f),
+                    color = accentColor.copy(alpha = 0.10f),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
@@ -722,7 +667,7 @@ private fun DiscoveredDeviceCard(
             if (device.programmingModeActive) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    color = Color(0xFFF59E0B).copy(alpha = 0.2f),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -733,14 +678,14 @@ private fun DiscoveredDeviceCard(
                         Icon(
                             Icons.Default.Warning,
                             contentDescription = null,
-                            tint = Color(0xFFF59E0B),
+                            tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "ETS Programmiermodus ist am Gerät AKTIV (rote Prog-LED leuchtet)!",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFDE68A)
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
                         )
                     }
                 }
@@ -749,7 +694,7 @@ private fun DiscoveredDeviceCard(
             if (device.busVoltageOk == false) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.2f),
+                    color = MaterialTheme.colorScheme.errorContainer,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -766,7 +711,7 @@ private fun DiscoveredDeviceCard(
 
             // Core Key-Value Grid
             Surface(
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -811,9 +756,9 @@ private fun DiscoveredDeviceCard(
             // Tunnel test result banner
             device.lastTunnelTest?.let { test ->
                 Spacer(modifier = Modifier.height(10.dp))
-                val testColor = if (test.success) Color(0xFF10B981) else Color(0xFFF59E0B)
+                val testColor = if (test.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                 Surface(
-                    color = testColor.copy(alpha = 0.16f),
+                    color = testColor.copy(alpha = 0.10f),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -877,9 +822,9 @@ private fun DiscoveredDeviceCard(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             device.tunnelSlots.forEach { slot ->
-                                val slotColor = if (slot.isFree) Color(0xFF10B981) else Color(0xFFF59E0B)
+                                val slotColor = if (slot.isFree) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                                 Surface(
-                                    color = slotColor.copy(alpha = 0.16f),
+                                    color = slotColor.copy(alpha = 0.10f),
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
                                     Text(
@@ -1046,13 +991,13 @@ private fun BusMonitorTabContent(
                             fontWeight = FontWeight.Bold
                         )
                         Surface(
-                            color = Color(0xFF10B981).copy(alpha = 0.18f),
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
                                 text = "Nur lesen",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF10B981),
+                                color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
@@ -1361,9 +1306,9 @@ private fun OtaAndCloudTabContent(
 
         items(logs.take(40), key = { it.id }) { entry ->
             val levelColor = when (entry.level) {
-                LogLevel.INFO -> Color(0xFF38BDF8)
-                LogLevel.WARN -> Color(0xFFF59E0B)
-                LogLevel.ERROR, LogLevel.CRASH -> Color(0xFFF87171)
+                LogLevel.INFO -> MaterialTheme.colorScheme.secondary
+                LogLevel.WARN -> MaterialTheme.colorScheme.tertiary
+                LogLevel.ERROR, LogLevel.CRASH -> MaterialTheme.colorScheme.error
             }
             Surface(
                 color = MaterialTheme.colorScheme.surface,

@@ -1,1 +1,1 @@
-Beim Verbinden fragt die App gespeicherte Statusadressen ab. Mit „Aktualisieren“ kannst du die Abfrage wiederholen. Tippe auf das Ergebnis für Details. Für Lichter mit eigener Statusadresse unter dem Raumnamen „Licht-Rückmeldung“ zuordnen. Ein Fragezeichen markiert unbestätigte Lichtzustände.
+Die App startet in der weißen Bedienübersicht. Wohnzimmer und Küche teilen sich die Temperaturregelung. Beide Lichtschalter und die beiden Flurlichter bleiben getrennt. Das Zahnrad oben rechts öffnet die Expertenfunktionen mit Anlagen, Live-Bus, Lernen und OTA & Cloud.

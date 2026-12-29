@@ -1,6 +1,17 @@
 package de.cekay.mertenknx.control
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import de.cekay.mertenknx.MertenKnxLightColors
+import de.cekay.mertenknx.ui.ExpertPage
+import de.cekay.mertenknx.ui.KnxNavigation
+import de.cekay.mertenknx.ui.KnxScannerUiState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
@@ -63,7 +74,7 @@ class RoomDashboardTest {
     }
 
     private fun show() = ui.setContent {
-        MaterialTheme { RoomDashboard(Modifier, listOf(gateway), state, fake) { error("Unexpected learning") } }
+        MaterialTheme(colorScheme = MertenKnxLightColors) { RoomDashboard(Modifier, listOf(gateway), state, fake) { error("Unexpected learning") } }
     }
     private fun node(tag: String) = ui.onNodeWithTag(tag)
     private fun tap(tag: String) = node(tag).performScrollTo().performClick()
@@ -74,7 +85,7 @@ class RoomDashboardTest {
         HomeRoom.entries.forEach {
             node("home.setup.$it").assertExists()
             node("home.light.$it").assertExists()
-            if (it.climate) node("home.target.$it").assertExists()
+            if (it.climate && it != HomeRoom.KITCHEN) node("home.target.$it").assertExists()
             else node("home.target.$it").assertDoesNotExist()
         }
         tap("home.light.KITCHEN")
@@ -104,6 +115,113 @@ class RoomDashboardTest {
             assertEquals(listOf("1/1/1" to 1), sends)
             assertTrue(state.bindings.isEmpty())
             assertEquals(ControlKind.SWITCH, state.items.first().approved)
+        }
+    }
+
+    @Test
+    fun expertToolsAreAvailableOnlyThroughTheMenuOnTheOverview() {
+        show()
+        val tools = listOf("home.details", "expert.LEARN", "expert.LIVE", "expert.OTA", "expert.DEVICES")
+        tools.forEach { node(it).assertDoesNotExist() }
+        node("home.menu").performClick()
+        tools.forEach { node(it).assertExists() }
+        node("home.details").performClick()
+        node("dashboard.back").performClick()
+        tools.forEach { node(it).assertDoesNotExist() }
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+    }
+
+    @Test
+    fun startsAtHomeEvenDuringRecordingAndReturnsFromEveryExpertTool() {
+        val host = SnackbarHostState()
+        ui.setContent {
+            MaterialTheme(colorScheme = MertenKnxLightColors) {
+                KnxNavigation(KnxScannerUiState(isBusMonitorRunning = true), host) { page, padding, go ->
+                    if (page == null) {
+                        RoomDashboard(Modifier.padding(padding), listOf(gateway), state.copy(blocked = true),
+                            fake, onExpert = go, onLearn = { go(ExpertPage.LEARN) })
+                    } else {
+                        Text("Ansicht $page", Modifier.padding(padding))
+                    }
+                }
+            }
+        }
+        for (page in ExpertPage.entries) {
+            ui.onNodeWithText("Zuhause").assertIsDisplayed()
+            node("expert.back").assertDoesNotExist()
+            node("home.menu").performClick()
+            node("expert.$page").performClick()
+            ui.onNodeWithText("Ansicht $page").assertExists()
+            node("expert.back").performClick()
+        }
+        ui.onNodeWithText("Zur Sitzung").performClick()
+        ui.onNodeWithText("Ansicht LEARN").assertExists()
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+    }
+
+    @Test
+    fun compactAndExpandedWidthsKeepTheSameReadingOrder() {
+        var width by mutableStateOf(360f)
+        ui.setContent {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = Density(constraints.maxWidth / width, 1f)
+                CompositionLocalProvider(LocalDensity provides density) {
+                    MaterialTheme(colorScheme = MertenKnxLightColors) {
+                        RoomDashboard(Modifier, listOf(gateway), state, fake) { error("Unexpected learning") }
+                    }
+                }
+            }
+        }
+        fun bounds(room: HomeRoom) = node("home.group.$room").fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds(HomeRoom.BEDROOM).top >= bounds(HomeRoom.LIVING).bottom)
+        assertTrue(bounds(HomeRoom.HALL_1).top >= bounds(HomeRoom.BEDROOM).bottom)
+        ui.runOnIdle { width = 830f }
+        dashboardRooms.chunked(2).forEach { pair ->
+            val left = bounds(pair.first())
+            val right = bounds(pair.last())
+            assertTrue(right.left >= left.right)
+            assertEquals(left.top, right.top, 1f)
+        }
+        assertTrue(bounds(HomeRoom.HALL_1).top >= bounds(HomeRoom.LIVING).bottom)
+        assertTrue(bounds(HomeRoom.BATH).top >= bounds(HomeRoom.GUEST_WC).bottom)
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+    }
+
+    @Test
+    fun combinedRoomsUseOneThermostatAndFourIndependentLightsIncludingBothHalls() {
+        val lights = listOf(
+            HomeRoom.LIVING to item(RoomSlot.LIGHT, "1/2/1", ControlKind.SWITCH, 1),
+            HomeRoom.KITCHEN to lamp,
+            HomeRoom.HALL_1 to item(RoomSlot.LIGHT, "1/3/1", ControlKind.SWITCH, 0),
+            HomeRoom.HALL_2 to item(RoomSlot.LIGHT, "1/3/2", ControlKind.SWITCH, 1)
+        )
+        val livingSensor = item(RoomSlot.ACTUAL, "1/2/2", null, 219)
+        val livingTarget = item(RoomSlot.TARGET, "1/2/3", ControlKind.SETPOINT, 220)
+        state = state.copy(items = lights.map { it.second.copy(binary = true, approved = ControlKind.SWITCH) } +
+            listOf(sensor, livingSensor, temp.copy(approved = ControlKind.SETPOINT),
+                livingTarget.copy(approved = ControlKind.SETPOINT)))
+        lights.forEach { (owner, control) -> fake.bind(owner, RoomSlot.LIGHT, control, gateway.controlKey()) }
+        fake.bind(HomeRoom.KITCHEN, RoomSlot.ACTUAL, sensor, gateway.controlKey())
+        fake.bind(HomeRoom.KITCHEN, RoomSlot.TARGET, temp, gateway.controlKey())
+        fake.bind(HomeRoom.LIVING, RoomSlot.ACTUAL, livingSensor, gateway.controlKey())
+        fake.bind(HomeRoom.LIVING, RoomSlot.TARGET, livingTarget, gateway.controlKey())
+        fake.connect()
+        show()
+
+        ui.onAllNodesWithText("Wohnzimmer & Küche", useUnmergedTree = true).assertCountEquals(1)
+        ui.onNodeWithTag("home.actual.LIVING", useUnmergedTree = true).assertTextEquals("21,9°C")
+        ui.onNodeWithTag("home.actual.KITCHEN", useUnmergedTree = true).assertDoesNotExist()
+        node("home.value.LIVING").assertTextEquals("22,0°")
+        node("home.value.KITCHEN").assertDoesNotExist()
+        node("home.plus.KITCHEN").assertDoesNotExist()
+        lights.forEach { (owner, _) -> tap("home.light.$owner") }
+        val expected = listOf("1/2/1" to 0, "1/1/1" to 1, "1/3/1" to 1, "1/3/2" to 0)
+        tap("home.plus.LIVING")
+        ui.runOnIdle { assertEquals(expected, sends) }
+        tap("home.send.LIVING")
+        ui.runOnIdle {
+            assertEquals(expected + ("1/2/3" to 225), sends)
+            assertEquals(8, state.bindings.size)
         }
     }
 

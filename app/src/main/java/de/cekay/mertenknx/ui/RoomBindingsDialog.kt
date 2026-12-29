@@ -37,14 +37,18 @@ internal fun RoomBindingsDialog(
     val current = state.bindings.filter { it.room == room }.associateBy { it.slot }
     val paired = RoomSlot.OFFSET in current
     fun pairedRole(role: RoomSlot) = paired && (role == RoomSlot.OFFSET || role == RoomSlot.TARGET)
+    val shared = room == HomeRoom.LIVING || room == HomeRoom.KITCHEN
+    fun climateOwner(role: RoomSlot) = state.climateRoom(HomeRoom.LIVING, role)
+    // Keep old assignments accessible in both rooms, without offering a second empty control.
+    fun show(role: RoomSlot) = !shared || role in current || climateOwner(role) == room
     val slots = buildList {
         add(RoomSlot.LIGHT)
         if (RoomSlot.LIGHT in current) add(RoomSlot.FEEDBACK)
         if (room.climate) {
-            add(RoomSlot.ACTUAL)
-            add(RoomSlot.TARGET)
+            if (show(RoomSlot.ACTUAL)) add(RoomSlot.ACTUAL)
+            if (show(RoomSlot.TARGET)) add(RoomSlot.TARGET)
             if (paired) add(RoomSlot.OFFSET)
-            add(RoomSlot.HEAT)
+            if (show(RoomSlot.HEAT)) add(RoomSlot.HEAT)
         }
     }
     val gateway = state.gateway?.controlKey()
@@ -100,14 +104,24 @@ internal fun RoomBindingsDialog(
                             modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (shared) {
+                                val actual = climateOwner(RoomSlot.ACTUAL).label
+                                val controller = climateOwner(RoomSlot.TARGET).label
+                                BindingHint("Wohnzimmer und Küche teilen sich die Temperatur. " +
+                                    "Istwert über $actual · Regler über $controller. Die Lichter bleiben getrennt.")
+                            }
                             for (role in slots) {
                                 val address = current[role]?.address
                                 BindingSlot(role, address, state.linked(room, role), enabled, pairedRole(role),
                                     choose = { picker = role }, clear = { bind(role, null) }, review = onReview)
+                                if (shared && role != RoomSlot.LIGHT && role != RoomSlot.FEEDBACK &&
+                                    address != null && climateOwner(role) != room) {
+                                    BindingHint("Gespeichert. In der Übersicht hat die Zuordnung für ${climateOwner(role).label} Vorrang.")
+                                }
                                 if (role == RoomSlot.LIGHT && RoomSlot.FEEDBACK in current)
                                     BindingHint("Beim Lösen oder Wechseln der Schaltadresse wird auch die Rückmeldung vom Raum gelöst.")
                             }
-                            if (room.climate) {
+                            if (RoomSlot.TARGET in slots) {
                                 BindingHint(if (paired)
                                     "Sollwert und Verschiebung gehören zusammen. Zum Ändern unter „Lernen“ zuerst die Verschiebung entfernen."
                                 else "Einen Regler mit Sollwertverschiebung unter „Lernen“ erkennen und zuordnen.")
