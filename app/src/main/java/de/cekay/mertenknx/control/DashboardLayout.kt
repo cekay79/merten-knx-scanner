@@ -32,3 +32,37 @@ internal fun ControlState.climateRoom(group: HomeRoom, slot: RoomSlot): HomeRoom
         else -> controller
     }
 }
+
+/** A saved address can win the dashboard selection even if linked() cannot resolve it. */
+internal data class ClimateSelection(
+    val slot: RoomSlot,
+    val room: HomeRoom,
+    val selected: List<RoomBinding>,
+    val ignored: List<RoomBinding>
+)
+
+internal data class ClimateDiagnosis(
+    val target: ClimateSelection,
+    val offset: ClimateSelection,
+    val actual: ClimateSelection,
+    val heat: ClimateSelection
+) {
+    // The default room for an empty dashboard is only a setup destination.
+    val controller: HomeRoom? = target.room.takeIf { target.selected.isNotEmpty() || offset.selected.isNotEmpty() }
+    val controllerConflict = target.ignored.isNotEmpty() || offset.ignored.isNotEmpty()
+    val missingTarget = offset.selected.isNotEmpty() && target.selected.isEmpty()
+}
+
+internal fun ControlState.climateDiagnosis(): ClimateDiagnosis {
+    fun selection(slot: RoomSlot): ClimateSelection {
+        val owner = climateRoom(LIVING, slot)
+        val (selected, ignored) = bindings
+            .filter { it.slot == slot && (it.room == LIVING || it.room == KITCHEN) }
+            .partition { it.room == owner }
+        return ClimateSelection(slot, owner, selected, ignored)
+    }
+    return ClimateDiagnosis(
+        selection(RoomSlot.TARGET), selection(RoomSlot.OFFSET),
+        selection(RoomSlot.ACTUAL), selection(RoomSlot.HEAT)
+    )
+}

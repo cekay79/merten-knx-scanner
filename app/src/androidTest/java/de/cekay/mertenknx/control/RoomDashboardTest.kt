@@ -121,7 +121,7 @@ class RoomDashboardTest {
     @Test
     fun expertToolsAreAvailableOnlyThroughTheMenuOnTheOverview() {
         show()
-        val tools = listOf("home.details", "expert.LEARN", "expert.LIVE", "expert.OTA", "expert.DEVICES")
+        val tools = listOf("home.details", "home.climate", "expert.LEARN", "expert.LIVE", "expert.OTA", "expert.DEVICES")
         tools.forEach { node(it).assertDoesNotExist() }
         node("home.menu").performClick()
         tools.forEach { node(it).assertExists() }
@@ -129,6 +129,78 @@ class RoomDashboardTest {
         node("dashboard.back").performClick()
         tools.forEach { node(it).assertDoesNotExist() }
         ui.runOnIdle { assertTrue(sends.isEmpty()) }
+    }
+
+    @Test
+    fun diagnosisShowsDisplacedKitchenPairAndFollowsChangesWithoutBusActions() {
+        val shift = item(RoomSlot.OFFSET, "1/1/4", ControlKind.OFFSET, -10)
+            .copy(base = 220, approved = ControlKind.OFFSET)
+        val livingShift = item(RoomSlot.OFFSET, "1/2/4", ControlKind.OFFSET, 0)
+        val kitchen = listOf(RoomBinding(room, RoomSlot.TARGET, "1/1/3"),
+            RoomBinding(room, RoomSlot.OFFSET, "1/1/4"), RoomBinding(room, RoomSlot.ACTUAL, "1/1/2"))
+        state = state.copy(active = true, connected = true,
+            items = listOf(temp.copy(options = emptyList()), shift, livingShift, sensor),
+            bindings = kitchen + RoomBinding(HomeRoom.LIVING, RoomSlot.OFFSET, "1/2/4"))
+        val before = state
+        show()
+        node("home.target.LIVING").assertExists()
+        node("home.plus.KITCHEN").assertDoesNotExist()
+        node("home.menu").performClick()
+        ui.onNodeWithContentDescription("Zuordnung prüfen").assertExists()
+        node("home.climate").performClick()
+        node("climate.conflict").assertExists()
+        node("climate.controller").assertTextEquals("Regler · Wohnzimmer")
+        ui.onNodeWithText("Verschiebung im Wohnzimmer hat Vorrang", substring = true).assertExists()
+        ui.onNodeWithText("fehlt der Sollwert", substring = true).assertExists()
+        node("climate.selected.TARGET").assertTextEquals("Nicht zugeordnet")
+        node("climate.selected.OFFSET").assertTextEquals("Wohnzimmer · 1/2/4")
+        node("climate.ignored.TARGET").assertTextEquals("Nicht verwendet · Küche · 1/1/3")
+        node("climate.ignored.OFFSET").assertTextEquals("Nicht verwendet · Küche · 1/1/4")
+        node("climate.selected.ACTUAL").performScrollTo().assertTextEquals("Küche · 1/1/2")
+        ui.runOnIdle {
+            assertEquals(before, state)
+            state = before.copy(bindings = kitchen)
+        }
+        node("climate.conflict").assertDoesNotExist()
+        node("climate.controller").performScrollTo().assertTextEquals("Regler · Küche")
+        node("climate.selected.TARGET").assertTextEquals("Küche · 1/1/3")
+        node("climate.selected.OFFSET").assertTextEquals("Küche · 1/1/4")
+        node("climate.close").performClick()
+        node("climate.controller").assertDoesNotExist()
+        node("home.plus.KITCHEN").assertIsEnabled()
+        ui.runOnIdle {
+            assertEquals(before.copy(bindings = kitchen), state)
+            assertEquals(0, refreshes)
+            assertTrue(sends.isEmpty())
+        }
+    }
+
+    @Test
+    fun diagnosisDistinguishesUnresolvedAndAbsoluteSetpointsWhileOffline() {
+        val living = item(RoomSlot.TARGET, "1/2/3", ControlKind.SETPOINT, 220)
+        state = state.copy(loading = true, items = listOf(living.copy(gatewayKey = "other")),
+            bindings = listOf(RoomBinding(HomeRoom.LIVING, RoomSlot.TARGET, "1/2/3")))
+        show()
+        node("home.menu").performClick()
+        node("home.climate").performClick()
+        node("climate.controller").assertDoesNotExist()
+        ui.onNodeWithText("Zuordnungen werden geladen …").assertExists()
+        ui.runOnIdle { state = state.copy(loading = false) }
+        node("climate.controller").assertTextEquals("Regler · Wohnzimmer")
+        node("climate.selected.TARGET").assertTextContains("Funktion nicht eindeutig gefunden", substring = true)
+        ui.runOnIdle { state = state.copy(items = listOf(living)) }
+        node("climate.selected.TARGET").assertTextEquals("Wohnzimmer · 1/2/3")
+        ui.onNodeWithText("Ein absoluter Sollwert", substring = true).assertExists()
+        node("climate.conflict").assertDoesNotExist()
+        ui.runOnIdle { state = state.copy(bindings = emptyList()) }
+        node("climate.controller").assertTextEquals("Kein Regler zugeordnet")
+        node("climate.close").performClick()
+        ui.runOnIdle {
+            assertFalse(state.active)
+            assertNull(state.items.single().approved)
+            assertEquals(0, refreshes)
+            assertTrue(sends.isEmpty())
+        }
     }
 
     @Test
@@ -150,7 +222,7 @@ class RoomDashboardTest {
             ui.onNodeWithText("Zuhause").assertIsDisplayed()
             node("expert.back").assertDoesNotExist()
             node("home.menu").performClick()
-            node("expert.$page").performClick()
+            node("expert.$page").performScrollTo().performClick()
             ui.onNodeWithText("Ansicht $page").assertExists()
             node("expert.back").performClick()
         }

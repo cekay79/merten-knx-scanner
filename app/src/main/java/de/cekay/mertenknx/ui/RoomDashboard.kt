@@ -345,7 +345,7 @@ private fun DashboardHeader(
                 Text("Verbinden")
             }
         }
-        ExpertMenu(onExpert, onDetails) { dismiss ->
+        ExpertMenu(onExpert, onDetails, dashboard = state) { dismiss ->
             if (devices.isNotEmpty()) {
                 HorizontalDivider()
                 Text("Gateway", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
