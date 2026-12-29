@@ -1,10 +1,10 @@
 {
-  "versionCode": 10,
-  "versionName": "1.8.0",
-  "title": "Build #10 (v1.8.0)",
-  "notes": "Die App startet in der weißen Bedienübersicht. Wohnzimmer und Küche teilen sich die Temperaturregelung. Beide Lichtschalter und die beiden Flurlichter bleiben getrennt. Das Zahnrad oben rechts öffnet die Expertenfunktionen mit Anlagen, Live-Bus, Lernen und OTA & Cloud.",
+  "versionCode": 11,
+  "versionName": "1.8.1",
+  "title": "Build #11 (v1.8.1)",
+  "notes": "Die App heißt jetzt Gerstmayr Residence Controller. Das Update übernimmt deine Raumzuordnungen und Einstellungen. Das App-Symbol bleibt gleich.",
   "apkFileName": "merten-knx-scanner.apk",
-  "apkSizeBytes": 2835521,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=10",
-  "publishedAt": "2026-12-29T11:50:17Z"
+  "apkSizeBytes": 2835541,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=11",
+  "publishedAt": "2026-12-29T12:09:06Z"
 }
