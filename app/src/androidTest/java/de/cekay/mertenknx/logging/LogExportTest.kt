@@ -14,6 +14,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import de.cekay.mertenknx.BuildConfig
+import de.cekay.mertenknx.R
 import de.cekay.mertenknx.knx.KnxProtocolParser
 import de.cekay.mertenknx.ui.BusLogPanel
 import de.cekay.mertenknx.ui.LogExportHost
@@ -79,6 +81,8 @@ class LogExportTest {
             ui.waitUntil(10_000) { feedback.get().isNotEmpty() }
             assertEquals("Protokoll gespeichert.", feedback.get())
             val document = requireNotNull(app.contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() }
+            val title = app.getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME
+            assertEquals("$title · Live-Bus", document.lineSequence().first())
             assertTrue(document.contains("Marke Regler +"))
             assertTrue(document.contains("1/2/10"))
             assertFalse(document.contains("Marke Regler −"))

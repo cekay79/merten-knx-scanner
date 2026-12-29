@@ -7,8 +7,8 @@ private val discoveryCounts = Regex(
 )
 
 /** The local logger prepends entries. Keep their order across midnight and tied timestamps. */
-internal fun diagnosticText(logs: List<DebugLogEntry>, version: String): String = buildString {
-    appendLine("Merten KNX Scanner $version · App-Diagnose")
+internal fun diagnosticText(logs: List<DebugLogEntry>, appVersionLabel: String): String = buildString {
+    appendLine("$appVersionLabel · App-Diagnose")
     appendLine("Ortszeit\tStufe\tBereich\tKurzmeldung")
     for (entry in logs.asReversed()) {
         val summary = entry.safeSummary() ?: continue

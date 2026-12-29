@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import de.cekay.mertenknx.BuildConfig
+import de.cekay.mertenknx.R
 import de.cekay.mertenknx.logging.BusLogCounts
 import de.cekay.mertenknx.logging.BusLogSnapshot
 import de.cekay.mertenknx.logging.DebugLogEntry
@@ -55,6 +56,7 @@ private fun BusLogCounts.summary() = "$telegrams Telegramme · $markers Marken" 
 
 // ViewModel lifetime. Never save a multi-megabyte trace in an Android state bundle.
 internal class LogExporter(private val app: Application, private val scope: CoroutineScope) {
+    private val appVersionLabel = app.getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME
     var pending by mutableStateOf<LogDocument?>(null)
         private set
     var writing by mutableStateOf(false)
@@ -67,7 +69,7 @@ internal class LogExporter(private val app: Application, private val scope: Coro
         if (pending != null || snapshot.counts.telegrams == 0) return
         pending = LogDocument("Busprotokoll", "bus", snapshot.counts.summary() +
             "\n\nEnthält Uhrzeiten, KNX-Adressen und Rohdaten. Auch Aktivitäten anderer Räume können sichtbar sein. " +
-            "Teile die Datei nur mit vertrauten Empfängern.") { snapshot.text(BuildConfig.VERSION_NAME) }
+            "Teile die Datei nur mit vertrauten Empfängern.") { snapshot.text(appVersionLabel) }
     }
 
     fun showDiagnostics(logs: List<DebugLogEntry>) {
@@ -75,7 +77,7 @@ internal class LogExporter(private val app: Application, private val scope: Coro
         val copy = logs.toList()
         pending = LogDocument("Diagnose-Protokoll", "diagnose",
             "App-Meldungen ohne Anmeldeprotokoll und Stacktraces. Für die Heizung bitte das Busprotokoll unter „Live-Bus“ verwenden.") {
-            diagnosticText(copy, BuildConfig.VERSION_NAME)
+            diagnosticText(copy, appVersionLabel)
         }
     }
 

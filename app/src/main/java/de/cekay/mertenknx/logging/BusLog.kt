@@ -73,8 +73,8 @@ internal class BusLogSnapshot(
         .withZone(ZoneId.systemDefault())
 
     /** Render outside the recording lock, preserving insertion order across identical times or clock jumps. */
-    fun text(version: String): String = buildString {
-        appendLine("Merten KNX Scanner $version · Live-Bus")
+    fun text(appVersionLabel: String): String = buildString {
+        appendLine("$appVersionLabel · Live-Bus")
         appendLine("${counts.telegrams} Telegramme · ${counts.markers} Marken · ${counts.dropped} ältere Einträge verworfen")
         appendLine("Marken sind manuelle Notizen zum Wandregler. Datenpunkttyp und Einheit sind unbestätigt.")
         appendLine("Nr.\tOrtszeit\tVorgang\tQuelle\tGruppenadresse\tFormat\tNutzdaten (Hex)\tMögliche Deutung\tcEMI (Hex)")

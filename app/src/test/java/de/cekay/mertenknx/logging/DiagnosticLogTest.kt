@@ -11,10 +11,10 @@ class DiagnosticLogTest {
         val logs = listOf(
             entry("TunnelTest", "Router (192.168.1.1): Tunnel-Handshake OK (15 ms)", "00:00:00"),
             entry("Discovery", "KNX-Suche auf wlan0 (192.168.1.2)", "00:00:00"),
-            entry("Startup", "Merten KNX Scanner gestartet auf Telefon", "23:59:59")
+            entry("Startup", "App gestartet auf Telefon", "23:59:59")
         )
-        val text = diagnosticText(logs, "1.5.0")
-        assertTrue(text.startsWith("Merten KNX Scanner 1.5.0 · App-Diagnose"))
+        val text = diagnosticText(logs, "Test-App 1.5.0")
+        assertTrue(text.startsWith("Test-App 1.5.0 · App-Diagnose"))
         assertEquals(listOf(
             "23:59:59\tINFO\tStartup\tApp gestartet",
             "00:00:00\tINFO\tDiscovery\tKNX-Suche gestartet",
@@ -43,7 +43,7 @@ class DiagnosticLogTest {
             ),
             entry("Discovery", "Gesendet 5, Sendefehler 192.168.0.1")
         )
-        val text = diagnosticText(logs, "1.5.0")
+        val text = diagnosticText(logs, "Test-App 1.5.0")
         assertEquals(5, text.trimEnd().lines().size)
         assertTrue(text.contains("--:--:--\tCRASH\tCrashRecovery\tAbsturz beim vorherigen Start"))
         listOf("Auth", "example.com", "secret", "192.168", "token").forEach {

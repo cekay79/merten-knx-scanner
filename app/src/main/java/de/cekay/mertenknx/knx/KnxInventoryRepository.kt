@@ -141,9 +141,9 @@ object KnxInventoryRepository {
         }
     }
 
-    fun formatExportReport(device: DiscoveredKnxDevice, lan: LocalLanSnapshot): String {
+    fun formatExportReport(device: DiscoveredKnxDevice, lan: LocalLanSnapshot, appName: String): String {
         return buildString {
-            appendLine("=== Merten KNX Anlagen-Bericht ===")
+            appendLine("=== $appName · KNX-Anlagenbericht ===")
             appendLine("Gerätename (ETS): ${device.friendlyName}")
             appendLine("Modell / Typ:     ${device.detectedModelHint}")
             appendLine("Hersteller:       ${device.vendorName} [${device.matchTier.badgeLabel}]")
