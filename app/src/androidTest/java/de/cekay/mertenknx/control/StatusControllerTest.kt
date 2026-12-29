@@ -47,16 +47,105 @@ class StatusControllerTest {
         )
     }
 
+    private val gateway = DiscoveredKnxDevice(
+        id = "status-test-${SystemClock.elapsedRealtime()}", ipAddress = "192.168.10.2",
+        friendlyName = "Fixture", individualAddress = "1.1.0", topologyRole = "", knxMedium = "",
+        serialNumberHex = "0001:02030405", knxManufacturerCode = null, macAddress = "01:02:03:04:05:06",
+        multicastAddress = "", projectInstallationId = 0, programmingModeActive = false,
+        vendorName = "", detectedModelHint = "", matchTier = MertenMatchTier.STANDARD_KNX_GATEWAY
+    )
+
+    private fun confirmWrite(link: KnxControlLink, bytes: ByteArray) {
+        if ((bytes.last().toInt() and 0x80) != 0) {
+            link.onConfirmation(bytes.copyOfRange(10, bytes.size).apply {
+                this[0] = 0x2E
+                this[4] = 0x11
+                this[5] = 1
+            })
+        }
+    }
+
+    @Test
+    fun contradictoryLightRepliesStayUncertainAcrossRefreshAndReconnectUntilBusWrite() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val kitchen = HomeRoom.KITCHEN
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val frames = Channel<ByteArray>(Channel.UNLIMITED)
+        val reports = Channel<BusMonitorEvent>(Channel.UNLIMITED)
+        try {
+            withTimeout(20_000) {
+                withContext(Dispatchers.Main.immediate) {
+                    val bus = BusController(app)
+                    bus.select(gateway)
+                    bus.state.first { !it.loading }
+                    bus.session.loaded(Inventory(
+                        groups = listOf(GroupStats(light, 1, 1, 0, "1.1.2", "12:00", listOf(0), true)),
+                        assignments = listOf(Assignment(light, kitchen.label, "Licht", FunctionType.LIGHT)),
+                        permissions = mapOf(light to Permission(gateway.controlKey(), ControlKind.SWITCH)),
+                        bindings = listOf(RoomBinding(kitchen, RoomSlot.LIGHT, light))
+                    ))
+                    val controller = RoomController(bus, scope) { _, link ->
+                        flow {
+                            check(link.attach(5, "1.1.1") { bytes ->
+                                check(frames.trySend(bytes).isSuccess)
+                                link.onAck(KnxProtocolParser.buildTunnellingAck(5, bytes[8].toInt() and 255))
+                                confirmWrite(link, bytes)
+                            })
+                            emit(BusMonitorEvent.StatusChanged("Test", true))
+                            for (event in reports) emit(event)
+                        }
+                    }
+                    scope.launch { controller.state.collect() }
+                    suspend fun expect(seq: String, apdu: String) {
+                        assertEquals("06 10 04 20 00 15 04 05 $seq 00 11 00 BC E0 00 00 0A 01 01 00 $apdu",
+                            KnxProtocolParser.toHexString(frames.receive()))
+                    }
+                    suspend fun replyOff(seq: String): ControlState {
+                        expect(seq, "00")
+                        controller.state.first { it.connected && it.sync.running && it.sync.sent == 1 }
+                        reports.send(report("01 01 00 40"))
+                        val state = controller.state.first { it.connected && !it.sync.running }
+                        assertEquals(0, state.items.single().current) // Raw reply stays inspectable.
+                        assertEquals(ControlKind.SWITCH, state.items.single().approved)
+                        return state
+                    }
+
+                    controller.setVisible(true)
+                    controller.connect()
+                    val initial = replyOff("00")
+                    assertFalse(initial.lightReading(kitchen).conflict)
+                    controller.sendBound(kitchen, RoomSlot.LIGHT, initial.items.single(), 1)
+                    expect("01", "81")
+                    val sent = controller.state.first { it.message.orEmpty().contains("bestätigt") }
+                    assertEquals(1, sent.lightReading(kitchen).value)
+
+                    controller.refresh()
+                    assertTrue(replyOff("02").lightReading(kitchen).conflict)
+                    controller.refresh()
+                    assertTrue(replyOff("03").lightReading(kitchen).conflict)
+                    controller.disconnect()
+                    controller.state.first { !it.active }
+                    controller.connect()
+                    assertTrue(replyOff("00").lightReading(kitchen).conflict)
+
+                    reports.send(report("01 01 00 80")) // A real OFF write supersedes the earlier ON.
+                    val updated = controller.state.first { !it.lightReading(kitchen).conflict }
+                    assertEquals(0, updated.lightReading(kitchen).value)
+                    assertFalse(updated.lightReading(kitchen).stale)
+                    controller.disconnect()
+                    assertTrue(frames.tryReceive().isFailure) // Exactly one explicit write, no replay.
+                }
+            }
+        } finally {
+            scope.cancel()
+            frames.close()
+            reports.close()
+        }
+    }
+
     @Test
     fun automaticAndManualSyncKeepFeedbackSeparateFromCommandsAndCancelOnDisconnect() = runBlocking {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        val gateway = DiscoveredKnxDevice(
-            id = "status-test-${SystemClock.elapsedRealtime()}", ipAddress = "192.168.10.2",
-            friendlyName = "Fixture", individualAddress = "1.1.0", topologyRole = "", knxMedium = "",
-            serialNumberHex = "0001:02030405", knxManufacturerCode = null, macAddress = "01:02:03:04:05:06",
-            multicastAddress = "", projectInstallationId = 0, programmingModeActive = false,
-            vendorName = "", detectedModelHint = "", matchTier = MertenMatchTier.STANDARD_KNX_GATEWAY
-        )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val frames = Channel<ByteArray>(Channel.UNLIMITED)
         val reports = Channel<BusMonitorEvent>(Channel.UNLIMITED)
@@ -79,13 +168,7 @@ class StatusControllerTest {
                                 val seq = bytes[8].toInt() and 255
                                 if (seq == 0) firstRead.complete(Unit)
                                 else link.onAck(KnxProtocolParser.buildTunnellingAck(5, seq))
-                                if ((bytes.last().toInt() and 0x80) != 0) {
-                                    link.onConfirmation(bytes.copyOfRange(10, bytes.size).apply {
-                                        this[0] = 0x2E
-                                        this[4] = 0x11
-                                        this[5] = 1
-                                    })
-                                }
+                                confirmWrite(link, bytes)
                             })
                             emit(BusMonitorEvent.StatusChanged("Test", true))
                             firstRead.await()

@@ -188,10 +188,21 @@ internal class LearningSession {
     }
 
     // During control only update already mapped addresses. Never infer a new permission.
-    fun observeMapped(tg: KnxBusTelegram) {
+    fun observeMapped(tg: KnxBusTelegram, lightWrite: Int? = null) {
         if (!data.active && !data.loading && data.assignments.any { it.address == tg.destinationAddress }) {
-            observe(tg)
+            observe(tg, lightWrite)
         }
+    }
+
+    // Reconcile a reply that raced the confirmation or a previous conflict.
+    // Never count a telegram twice or fabricate an observation at confirmation time.
+    fun compareLightReply(report: GroupStats, value: Int) {
+        if (data.active || data.loading || !report.inlineValue || report.mixedEncoding ||
+            report.maxInline !in 0..1 || value !in 0..1 || data.groups.none { it === report }) return
+        val conflict = value.takeIf { it != report.payload.single() }
+        if (conflict != report.conflictingSwitch) data = data.copy(groups = data.groups.map {
+            if (it === report) it.copy(conflictingSwitch = conflict) else it
+        })
     }
 
     // An incompatible response must not replace the last valid measurement, but neither
@@ -205,8 +216,8 @@ internal class LearningSession {
         return true
     }
 
-    private fun observe(tg: KnxBusTelegram) {
-        val groups = LearningEngine.observe(data.groups, tg)
+    private fun observe(tg: KnxBusTelegram, lightWrite: Int? = null) {
+        val groups = LearningEngine.observe(data.groups, tg, lightWrite)
         if (groups === data.groups) return
         val address = tg.destinationAddress
         var approvals = data.permissions

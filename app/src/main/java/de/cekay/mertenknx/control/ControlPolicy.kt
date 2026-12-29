@@ -37,7 +37,9 @@ data class ControlItem(
     val gatewayKey: String,
     val base: Int? = null,
     val temperatureReceivedAtMs: Long? = null,
-    val binary: Boolean = false
+    val binary: Boolean = false,
+    val conflictingSwitch: Int? = null,
+    val lightSource: String? = null
 )
 
 data class ControlState(
@@ -135,6 +137,8 @@ internal object ControlPolicy {
             val verified = item.profile?.target?.let { byAddress[it] }?.takeIf { base != null && it.confirmedShift != null }
             val binary = item.type == FunctionType.LIGHT && stats?.isBinary() == true
             val statusOnly = item.address in lightFeedback
+            val conflict = if (binary && !statusOnly && state.bindings.feedbackFor(item.address) == null)
+                stats?.conflictingSwitch else null
             val feedback = item.type == FunctionType.SETPOINT && state.assignments.any { it.profile?.target == item.address }
             val kind = when {
                 statusOnly || feedback || item.type == FunctionType.OFFSET && base == null -> null
@@ -147,6 +151,7 @@ internal object ControlPolicy {
             }?.kind
             val hint = when {
                 statusOnly -> "Licht-Rückmeldung · nur Anzeige"
+                conflict != null -> "Widersprüchliche Leseantwort auf der Schaltadresse. Licht-Rückmeldung prüfen."
                 feedback -> "Sollwertmeldung · über die Verschiebung regeln"
                 item.type == FunctionType.HEAT -> "Stellwert · nur Anzeige"
                 item.type == FunctionType.OFFSET && base == null ->
@@ -195,7 +200,8 @@ internal object ControlPolicy {
             }
             ControlItem(item, listOfNotNull(kind), approved, value,
                 seenAtMs?.let { time.format(Date(it)) }, hint, current, key, base,
-                temperatureReceivedAtMs = if (isActual) seenAtMs else null, binary = binary)
+                temperatureReceivedAtMs = if (isActual) seenAtMs else null, binary = binary,
+                conflictingSwitch = conflict, lightSource = if (binary) stats?.lastSource else null)
         }
     }
 

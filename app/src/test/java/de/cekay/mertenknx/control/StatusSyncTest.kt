@@ -88,6 +88,68 @@ class StatusSyncTest {
         assertFalse(shift.accepts(value))
     }
 
+    @Test fun conflictingSwitchIsDiagnosticOnlyAndSurvivesARepeatedReplyAfterRestore() {
+        for (sent in 0..1) {
+            val reply = response.copy(destinationAddress = light.address, payload = listOf(1 - sent))
+            val old = binary.copy(address = light.address, writes = 1)
+            val seen = LearningEngine.observe(listOf(old), reply, lightWrite = sent)
+            assertEquals(1, seen.single().writes)
+            assertEquals(2, seen.single().count)
+            assertEquals(reply.payload, seen.single().payload)
+            assertEquals(sent, seen.single().conflictingSwitch)
+            val saved = Inventory.decode(Inventory(groups = seen, assignments = listOf(light),
+                bindings = listOf(binding)).encode())
+            assertTrue(saved.permissions.isEmpty())
+            val repeated = LearningEngine.observe(saved.groups, reply)
+            val data = sample.copy(groups = repeated, assignments = saved.assignments, bindings = saved.bindings)
+            val state = ControlState(gateway = gateway, connected = true, bindings = data.bindings,
+                items = ControlPolicy.items(data), sync = StatusSync(addresses = listOf(light.address),
+                    fresh = setOf(light.address), answered = setOf(light.address)))
+            val item = state.items.single()
+            assertEquals(1 - sent, item.current)
+            assertEquals(reply.sourceAddress, item.lightSource)
+            assertNull(item.approved)
+            assertNull(ControlPolicy.command(data, item, sent))
+            val reading = state.lightReading(room)
+            assertTrue(reading.conflict)
+            assertTrue(reading.stale)
+            assertFalse(reading.commanded)
+            assertEquals(sent, reading.value)
+            assertNull(reading.seen) // The response timestamp belongs to the opposite value.
+            val match = reply.copy(payload = listOf(sent))
+            assertNull(LearningEngine.observe(repeated, match).single().conflictingSwitch)
+            assertNull(LearningEngine.observe(repeated, reply.copy(apciType = "GroupWrite")).single().conflictingSwitch)
+            assertNull(LearningEngine.observe(repeated, reply, lightWrite = 1 - sent).single().conflictingSwitch)
+        }
+    }
+
+    @Test fun replyRacingConfirmationDoesNotCreateAnotherObservationOrOverrideSeparateFeedback() {
+        val session = LearningSession().apply {
+            select(gateway)
+            loaded(Inventory(groups = listOf(binary.copy(address = light.address, writes = 1), binary),
+                assignments = listOf(light, report), bindings = listOf(binding)))
+        }
+        session.observeMapped(response.copy(destinationAddress = light.address))
+        val raw = session.state.value.groups.first()
+        session.compareLightReply(raw, 0)
+        assertEquals(raw.copy(conflictingSwitch = 0), session.state.value.groups.first())
+        val data = session.state.value
+        val command = ControlPolicy.items(data).single { it.assignment == light }
+        assertEquals(0, command.conflictingSwitch)
+        val bound = data.copy(bindings = sample.bindings)
+        val control = ControlState(gateway = gateway, connected = true, bindings = bound.bindings,
+            items = ControlPolicy.items(bound), sync = StatusSync(addresses = listOf(report.address),
+                fresh = setOf(report.address)))
+        assertNull(control.linked(room, RoomSlot.LIGHT)?.conflictingSwitch)
+        assertFalse(control.lightReading(room).conflict)
+        assertFalse(control.lightReading(room).stale)
+        assertTrue(control.lightReading(room).separate)
+        assertEquals(0, control.lightReading(room).value)
+        session.observeMapped(response.copy(destinationAddress = light.address, apciType = "GroupWrite"))
+        session.compareLightReply(raw, 0)
+        assertNull(session.state.value.groups.first().conflictingSwitch)
+    }
+
     @Test fun noFeedbackNeverFallsBackToCommandOrAnInventedOffValue() {
         val state = ControlState(gateway = gateway, connected = true, bindings = sample.bindings,
             items = ControlPolicy.items(sample), lastCommands = mapOf(light.address to 1),

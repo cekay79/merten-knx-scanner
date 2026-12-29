@@ -331,6 +331,36 @@ class RoomDashboardTest {
     }
 
     @Test
+    fun conflictingLightReplyExplainsBothValuesAndRequiresExplicitChoice() {
+        val address = lamp.assignment.address
+        val conflict = lamp.copy(approved = ControlKind.SWITCH, conflictingSwitch = 1,
+            lightSource = "1.1.3", value = "Aus")
+        state = state.copy(active = true, connected = true, items = listOf(conflict),
+            bindings = listOf(RoomBinding(room, RoomSlot.LIGHT, address)),
+            sync = StatusSync(addresses = listOf(address), sent = 1,
+                answered = setOf(address), fresh = setOf(address)))
+        fun assertConflictInDialog() {
+            for (part in listOf("Schaltbefehl Ein", "Leseantwort Aus", "1.1.3")) {
+                ui.onNode(isDialog()).assert(hasAnyDescendant(hasText(part, substring = true)))
+            }
+        }
+
+        show()
+        node("home.light.KITCHEN").assertTextContains("Ein?")
+        ui.onNodeWithText("1 Licht an", substring = true).assertDoesNotExist()
+        node("home.sync").performClick()
+        node("home.sync.list").performScrollToIndex(1)
+        assertConflictInDialog()
+        node("home.sync.close").performClick()
+
+        tap("home.light.KITCHEN")
+        assertConflictInDialog()
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+        ui.onNodeWithText("Aus").performClick()
+        ui.runOnIdle { assertEquals(listOf(address to 0), sends) }
+    }
+
+    @Test
     fun separateLightFeedbackControlsDisplayButOnlyCommandAddressGetsWrites() {
         val address = "1/1/8"
         val report = item(RoomSlot.FEEDBACK, address, null, 1).copy(binary = true, seen = "12:04")
