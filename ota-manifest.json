@@ -1,10 +1,10 @@
 {
-  "versionCode": 12,
-  "versionName": "1.8.2",
-  "title": "Build #12 (v1.8.2)",
-  "notes": "Unter Zuhause → Zahnrad → Reglerzuordnung siehst du, welcher Regler für Wohnzimmer und Küche ausgewählt ist und welche Adressen ungenutzt bleiben. Ein Warnsymbol weist auf Konflikte hin. Zuordnungen und Schreibfreigaben bleiben unverändert.",
+  "versionCode": 13,
+  "versionName": "1.8.3",
+  "title": "Build #13 (v1.8.3)",
+  "notes": "Widerspricht die Leseantwort dem letzten Lichtbefehl, siehst du „Ein?“ oder „Aus?“. Tippe auf das Licht für beide Werte und den Absender. Du kannst Ein oder Aus ausdrücklich wählen. Separate Licht-Rückmeldungen bleiben maßgeblich.",
   "apkFileName": "merten-knx-scanner.apk",
   "apkSizeBytes": 2835541,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=12",
-  "publishedAt": "2026-12-29T21:34:12Z"
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=13",
+  "publishedAt": "2026-12-29T21:54:21Z"
 }
