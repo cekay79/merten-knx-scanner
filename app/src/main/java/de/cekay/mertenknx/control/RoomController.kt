@@ -147,8 +147,17 @@ internal class RoomController(
     private fun receive(telegram: KnxBusTelegram) {
         val address = telegram.destinationAddress
         val scan = round
-        // Keep the last measurement when a read returns an unrelated format or regulator.
-        if (telegram.apciType == "GroupResponse" && scan?.target(address)?.accepts(telegram) == false) return
+        if (telegram.apciType == "GroupResponse" && scan?.target(address)?.accepts(telegram) == false) {
+            val revoked = bus.session.rejectResponse(address)
+            current = current.copy(
+                commands = current.commands - address,
+                sync = current.sync.copy(fresh = current.sync.fresh - address, answered = current.sync.answered - address),
+                feedback = if (revoked) "$address · Antwort passt nicht zur Zuordnung. Schreibfreigabe widerrufen."
+                    else current.feedback
+            )
+            if (revoked) bus.flush()
+            return
+        }
         val before = bus.state.value
         bus.session.observeMapped(telegram)
         val after = bus.state.value

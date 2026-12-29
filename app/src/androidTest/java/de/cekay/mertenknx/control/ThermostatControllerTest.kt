@@ -144,6 +144,20 @@ class ThermostatControllerTest {
                     }
                     assertEquals(205, noTarget.linked(room, RoomSlot.TARGET)?.current)
                     assertNull(noTarget.linked(room, RoomSlot.OFFSET)?.base)
+                    // Restore a coherent pair, then return a seemingly valid response from
+                    // a different controller. Never replace the good value or reuse the grant.
+                    reports.send(report("2A 03 00 80 0C 1A"))
+                    val restored = controller.state.first { it.linked(room, RoomSlot.OFFSET)?.base == 220 }
+                    val prior = requireNotNull(restored.linked(room, RoomSlot.OFFSET))
+                    assertEquals(ControlKind.OFFSET, prior.approved)
+                    val wrong = report("2A 03 00 40 0C 33") as BusMonitorEvent.TelegramReceived
+                    reports.send(BusMonitorEvent.TelegramReceived(wrong.telegram.copy(sourceAddress = "1.2.26")))
+                    val revoked = controller.state.first { it.message.orEmpty().contains("widerrufen") }
+                    assertNull(revoked.linked(room, RoomSlot.OFFSET)?.approved)
+                    assertEquals(210, revoked.linked(room, RoomSlot.TARGET)?.current)
+                    assertFalse(target in revoked.sync.fresh)
+                    controller.sendBound(room, RoomSlot.OFFSET, prior, -5)
+                    assertNull(controller.state.value.busyAddress)
                     controller.disconnect()
                     assertTrue(frames.tryReceive().isFailure)
                 }

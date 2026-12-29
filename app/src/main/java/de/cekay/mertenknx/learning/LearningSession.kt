@@ -194,6 +194,17 @@ internal class LearningSession {
         }
     }
 
+    // An incompatible response must not replace the last valid measurement, but neither
+    // may an old approval survive conflicting evidence on a command or its paired target.
+    fun rejectResponse(address: String): Boolean {
+        if (data.active || data.loading) return false
+        val affected = data.assignments.filter { it.address == address || it.profile?.target == address }
+            .map { it.address }.toSet()
+        if (affected.none { it in data.permissions }) return false
+        data = data.copy(permissions = data.permissions - affected)
+        return true
+    }
+
     private fun observe(tg: KnxBusTelegram) {
         val groups = LearningEngine.observe(data.groups, tg)
         if (groups === data.groups) return

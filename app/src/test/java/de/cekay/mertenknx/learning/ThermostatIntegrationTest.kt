@@ -161,6 +161,22 @@ class ThermostatIntegrationTest {
     }
 
     @Test
+    fun conflictOnEitherSideOfThePairRevokesOnlyItsGrantAndPreservesMeasurements() {
+        for (address in listOf(target, offset)) {
+            val scan = accepted()
+            assertTrue(scan.approve(scan.item(offset), ControlKind.OFFSET))
+            val old = scan.item(offset)
+            val previous = scan.snapshot().groups
+            assertFalse(scan.rejectResponse(sensor))
+            assertTrue(scan.rejectResponse(address))
+            assertEquals(previous, scan.snapshot().groups)
+            assertFalse(scan.rejectResponse(address))
+            assertNull(ControlPolicy.command(scan.state.value, old, -5))
+            assertTrue(Inventory.decode(scan.snapshot().encode()).permissions.isEmpty())
+        }
+    }
+
+    @Test
     fun verifiedTargetOnlyDoesNotReplaceRawShiftAndClearRemovesAuthorization() {
         val scan = accepted()
         assertTrue(scan.approve(scan.item(offset), ControlKind.OFFSET))
