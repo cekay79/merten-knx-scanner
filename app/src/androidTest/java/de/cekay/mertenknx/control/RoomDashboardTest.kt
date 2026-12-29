@@ -10,6 +10,9 @@ import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.MertenMatchTier
 import de.cekay.mertenknx.learning.Assignment
 import de.cekay.mertenknx.ui.RoomDashboard
+import de.cekay.mertenknx.ui.TemperatureReading
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -134,6 +137,45 @@ class RoomDashboardTest {
         node("dashboard.back").performClick()
         ui.onNodeWithTag("home.actual.KITCHEN", useUnmergedTree = true).assertTextEquals("20,8°C")
         ui.runOnIdle { assertEquals(1, sends.size) }
+    }
+
+    @Test
+    fun sameTemperatureReceivesANewStampAndMissingValueClearsIt() {
+        val first = LocalDate.now().minusDays(1).atTime(10, 41)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val old = sensor.copy(temperatureReceivedAtMs = first)
+        state = state.copy(items = listOf(old))
+        fake.bind(room, RoomSlot.ACTUAL, old, gateway.controlKey())
+        show()
+        ui.onNodeWithText("10:41)", substring = true, useUnmergedTree = true).assertExists()
+        ui.runOnIdle { state = state.copy(items = listOf(old.copy(temperatureReceivedAtMs = first + 900_000L))) }
+        ui.onNodeWithText("10:41)", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithText("10:56)", substring = true, useUnmergedTree = true).assertExists()
+        ui.onNodeWithTag("home.actual.KITCHEN", useUnmergedTree = true).assertTextEquals("20,8°C")
+        ui.runOnIdle { state = state.copy(items = listOf(sensor.copy(current = null))) }
+        ui.onNodeWithText("(Stand ", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        ui.runOnIdle { assertTrue(sends.isEmpty()) }
+    }
+
+    @Test
+    fun stampAgesWithoutBusTraffic() {
+        val clock = ui.mainClock
+        clock.autoAdvance = false
+        val start = clock.currentTime
+        val received = LocalDate.now().atTime(10, 41).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val stale = hasStateDescription("Seit über 30 Minuten kein neuer Istwert")
+        ui.setContent {
+            MaterialTheme {
+                TemperatureReading("20,8°C", received, MaterialTheme.typography.bodySmall,
+                    now = { received + 1_799_000L + (clock.currentTime - start) })
+            }
+        }
+        clock.advanceTimeBy(100L)
+        ui.onNodeWithText("(Stand 10:41)").assertExists()
+        ui.onNode(stale).assertDoesNotExist()
+        clock.advanceTimeBy(2_000L)
+        ui.onNode(stale).assertExists()
+        clock.autoAdvance = true
     }
 
     @Test

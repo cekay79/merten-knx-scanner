@@ -346,7 +346,8 @@ private fun RoomLine(
                 if (room.climate) {
                     val value = actual?.current?.let { degrees(it) + "C" }
                         ?: if (actual == null) "+ Istwert" else "– °C"
-                    Text(value, fontSize = 13.sp, lineHeight = 17.sp,
+                    TemperatureReading(value, actual?.temperatureReceivedAtMs,
+                        style = LocalTextStyle.current.copy(fontSize = 13.sp, lineHeight = 17.sp),
                         color = if (actual == null) color.secondary else color.onSurfaceVariant,
                         modifier = Modifier.testTag("home.actual.$room"))
                     if (heat != null) {

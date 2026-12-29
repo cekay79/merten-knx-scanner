@@ -222,7 +222,12 @@ private fun BindingDetails(item: ControlItem, slot: RoomSlot) {
     val a = item.assignment
     Text("${a.room} · ${a.name} · ${a.address}", style = MaterialTheme.typography.bodyMedium)
     item.value?.let { value ->
-        BindingHint(listOfNotNull("Bus · $value", item.seen).joinToString(" · "))
+        if (slot == RoomSlot.ACTUAL && item.current != null) {
+            TemperatureReading("Bus · $value", item.temperatureReceivedAtMs,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            BindingHint(listOfNotNull("Bus · $value", item.seen).joinToString(" · "))
+        }
     }
     BindingHint(when {
         slot == RoomSlot.ACTUAL -> "Messwert · nur Anzeige"

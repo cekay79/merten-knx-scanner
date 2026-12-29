@@ -93,6 +93,39 @@ class ThermostatIntegrationTest {
     }
 
     @Test
+    fun identicalReadingsRefreshOnlyTheAssignedSensorAcrossSessions() {
+        val saved = accepted().snapshot()
+        val previous = saved.copy(groups = saved.groups.map { it.copy(lastSeenMs = 1L) })
+        val reading = frame(sensor, 7, 0xB2)
+        for (mode in SessionMode.entries) {
+            val scan = session(previous)
+            scan.begin(mode, 600_000L, 0L)
+            scan.connection("Test", true)
+            scan.accept(frame(target, 0x0C, 0x1A), 100L)
+            scan.accept(reading.copy(apciType = "GroupRead"), 200L)
+            assertEquals(1L, scan.item(sensor).temperatureReceivedAtMs)
+            assertNull(scan.item(target).temperatureReceivedAtMs)
+            scan.accept(reading.copy(apciType = "GroupResponse"), 300L)
+            val group = scan.snapshot().groups.single { it.address == sensor }
+            assertEquals(197, scan.item(sensor).current)
+            assertEquals(0, group.changes)
+            assertTrue(group.lastSeenMs > 1L)
+            assertEquals(group.lastSeenMs, scan.item(sensor).temperatureReceivedAtMs)
+            val restored = session(Inventory.decode(scan.snapshot().encode()))
+            assertEquals(group.lastSeenMs, restored.item(sensor).temperatureReceivedAtMs)
+        }
+
+        val control = session(previous)
+        control.observeMapped(reading)
+        assertTrue(requireNotNull(control.item(sensor).temperatureReceivedAtMs) > 1L)
+        control.observeMapped(frame(sensor, 0x7F, 0xFF))
+        assertNull(control.item(sensor).temperatureReceivedAtMs)
+        assertNull(control.item(sensor).seen)
+        control.clearObservations()
+        assertNull(control.item(sensor).temperatureReceivedAtMs)
+    }
+
+    @Test
     fun pairedTargetOnlyDisplaysAndCannotBeReboundOrApproved() {
         val scan = accepted()
         val key = gateway.controlKey()

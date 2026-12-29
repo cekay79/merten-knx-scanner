@@ -202,11 +202,12 @@ private fun ControlCard(
                         }
                     }
                     val observed = item.value
-                    if (observed != null) {
+                    if (observed != null && assignment.type == FunctionType.TEMPERATURE && item.current != null) {
+                        TemperatureReading("Bus · $observed", item.temperatureReceivedAtMs,
+                            style = MaterialTheme.typography.titleLarge)
+                    } else if (observed != null) {
                         val whenSeen = item.seen?.let { " · $it" }.orEmpty()
-                        Text("Bus · $observed$whenSeen",
-                            style = if (assignment.type == FunctionType.TEMPERATURE)
-                                MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium)
+                        Text("Bus · $observed$whenSeen", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         SmallPrint("Kein Buswert beobachtet")
                     }
