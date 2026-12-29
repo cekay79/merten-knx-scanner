@@ -37,8 +37,15 @@ internal fun RoomBindingsDialog(
     val current = state.bindings.filter { it.room == room }.associateBy { it.slot }
     val paired = RoomSlot.OFFSET in current
     fun pairedRole(role: RoomSlot) = paired && (role == RoomSlot.OFFSET || role == RoomSlot.TARGET)
-    val slots = RoomSlot.entries.filter {
-        it == RoomSlot.LIGHT || (room.climate && (it != RoomSlot.OFFSET || paired))
+    val slots = buildList {
+        add(RoomSlot.LIGHT)
+        if (RoomSlot.LIGHT in current) add(RoomSlot.FEEDBACK)
+        if (room.climate) {
+            add(RoomSlot.ACTUAL)
+            add(RoomSlot.TARGET)
+            if (paired) add(RoomSlot.OFFSET)
+            add(RoomSlot.HEAT)
+        }
     }
     val gateway = state.gateway?.controlKey()
     var picker by rememberSaveable(room, initialSlot, gateway) {
@@ -46,7 +53,7 @@ internal fun RoomBindingsDialog(
     }
     val slot = picker?.takeIf { it in slots && !pairedRole(it) }
     var stale by remember(room, slot, gateway) { mutableStateOf(false) }
-    val enabled = !state.loading && !state.blocked && state.busyAddress == null
+    val enabled = !state.loading && !state.blocked && state.busyAddress == null && !state.sync.running
 
     fun bind(role: RoomSlot, item: ControlItem?) {
         if (!enabled || pairedRole(role)) return
@@ -76,6 +83,7 @@ internal fun RoomBindingsDialog(
                 }
                 val notice = when {
                     state.blocked -> "Beende zuerst die laufende Lesesitzung."
+                    state.sync.running -> "Die App liest gerade den Status aus."
                     state.busyAddress != null -> "Warte auf die Bestätigung des Gateways."
                     stale -> "Die Zuordnung hat sich geändert. Prüfe die Auswahl und versuche es erneut."
                     else -> null
@@ -96,6 +104,8 @@ internal fun RoomBindingsDialog(
                                 val address = current[role]?.address
                                 BindingSlot(role, address, state.linked(room, role), enabled, pairedRole(role),
                                     choose = { picker = role }, clear = { bind(role, null) }, review = onReview)
+                                if (role == RoomSlot.LIGHT && RoomSlot.FEEDBACK in current)
+                                    BindingHint("Beim Lösen oder Wechseln der Schaltadresse wird auch die Rückmeldung vom Raum gelöst.")
                             }
                             if (room.climate) {
                                 BindingHint(if (paired)
@@ -108,7 +118,9 @@ internal fun RoomBindingsDialog(
                         }
                     }
                     else -> {
-                        val options = state.items.filter { it.assignment.type == slot.type }
+                        val feedback = slot == RoomSlot.FEEDBACK
+                        val options = state.items.filter { it.assignment.type == slot.type &&
+                            (!feedback || it.binary && it.approved == null && it.assignment.address != current[RoomSlot.LIGHT]?.address) }
                             .sortedWith(compareBy<ControlItem> {
                                 !it.assignment.room.trim().equals(room.label.trim(), ignoreCase = true)
                             }.thenBy { it.assignment.name.lowercase(Locale.GERMAN) }.thenBy { it.assignment.address })
@@ -117,7 +129,13 @@ internal fun RoomBindingsDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             item {
+                                if (feedback) {
+                                    BindingHint("Optional für Aktoren mit eigener Statusadresse. Speichere die zweite Ein/Aus-Adresse unter „Lernen“ als „Licht schalten“ ohne Schreibfreigabe. Die App liest dort nur den Zustand.")
+                                } else if (slot == RoomSlot.LIGHT && RoomSlot.FEEDBACK in current) {
+                                    BindingHint("Wenn du die Schaltadresse änderst oder löst, wird auch die Rückmeldung vom Raum gelöst.")
+                                }
                                 BindingHint(when {
+                                    feedback && options.isEmpty() -> "Keine zweite passende Adresse ohne Schreibfreigabe vorhanden."
                                     options.isEmpty() -> "Noch keine Adresse für „${slot.type.label}“. Speichere zuerst unter „Lernen“ eine passende Zuordnung."
                                     options.all { option -> state.bindings.any { it.address == option.assignment.address } } ->
                                         "Alle passenden Adressen sind verknüpft. Löse die gewünschte Adresse zuerst im bisherigen Raum."
@@ -194,11 +212,12 @@ private fun BindingSlot(
                 }
                 if (item != null) BindingDetails(item, slot)
                 else if (address != null) BindingHint("$address · Zuordnung nicht mehr verfügbar")
+                else if (slot == RoomSlot.FEEDBACK) BindingHint("Optional · nur bei separater Statusadresse")
             }
             if (address != null) {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (slot != RoomSlot.ACTUAL && slot != RoomSlot.HEAT && item != null &&
+                    if (slot != RoomSlot.ACTUAL && slot != RoomSlot.HEAT && slot != RoomSlot.FEEDBACK && item != null &&
                         (item.approved != null || (item.options.isNotEmpty() && !(paired && slot == RoomSlot.TARGET)))) {
                         val label = if (item.approved == null) "Freigeben" else "Freigabe ändern"
                         TextButton(onClick = { review(item) }, enabled = enabled,
@@ -230,6 +249,7 @@ private fun BindingDetails(item: ControlItem, slot: RoomSlot) {
         }
     }
     BindingHint(when {
+        slot == RoomSlot.FEEDBACK -> "Rückmeldung · nur Anzeige"
         slot == RoomSlot.ACTUAL -> "Messwert · nur Anzeige"
         slot == RoomSlot.HEAT -> "Stellwert · nur Anzeige"
         slot == RoomSlot.OFFSET && item.base == null -> item.hint ?: "Sollwert und Verschiebung prüfen"

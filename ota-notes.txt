@@ -1,1 +1,1 @@
-Die Isttemperatur zeigt jetzt die letzte Empfangszeit. Bei älteren Werten erscheint zusätzlich das Datum. Nach mehr als 30 Minuten ohne neuen Istwert wird die Zeit orange. Auch eine unveränderte Temperatur aktualisiert die Uhrzeit bei jedem Empfang.
+Beim Verbinden fragt die App gespeicherte Statusadressen ab. Mit „Aktualisieren“ kannst du die Abfrage wiederholen. Tippe auf das Ergebnis für Details. Für Lichter mit eigener Statusadresse unter dem Raumnamen „Licht-Rückmeldung“ zuordnen. Ein Fragezeichen markiert unbestätigte Lichtzustände.

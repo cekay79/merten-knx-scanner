@@ -9,6 +9,8 @@ import de.cekay.mertenknx.control.RoomBinding
 import de.cekay.mertenknx.control.RoomSlot
 import de.cekay.mertenknx.control.controlKey
 import de.cekay.mertenknx.control.matches
+import de.cekay.mertenknx.control.supports
+import de.cekay.mertenknx.control.withoutOrphanFeedback
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
 import de.cekay.mertenknx.logging.BusLog
@@ -170,7 +172,10 @@ internal class LearningSession {
         }
         detector.accept(tg, now)
         val collecting = data.mode == SessionMode.PASSIVE || captureUntil != 0L
-        if (collecting || data.assignments.any {
+        val lightReport = data.bindings.any {
+            it.slot == RoomSlot.FEEDBACK && it.address == tg.destinationAddress
+        }
+        if (collecting || lightReport || data.assignments.any {
                 (it.type == FunctionType.TEMPERATURE && tg.destinationAddress == it.address) ||
                     (it.profile != null && (tg.destinationAddress == it.address || tg.destinationAddress == it.profile.target))
             }) observe(tg)
@@ -249,16 +254,26 @@ internal class LearningSession {
 
     fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean {
         if (data.active || data.loading || data.gateway?.controlKey() != gatewayKey) return false
-        if (!room.climate && slot != RoomSlot.LIGHT) return false
+        if (!room.supports(slot)) return false
         if (slot == RoomSlot.OFFSET || slot == RoomSlot.TARGET &&
             data.bindings.any { it.room == room && it.slot == RoomSlot.OFFSET }) return false
-        val remaining = data.bindings.filterNot { it.room == room && it.slot == slot }
+        val others = data.bindings.filterNot { it.room == room && it.slot == slot }
+        if (item != null && others.any { it.address == item.assignment.address }) return false
+        // Replacing a light also detaches its return channel, never silently reusing it.
+        val remaining = if (slot == RoomSlot.LIGHT &&
+            data.bindings.none { it.room == room && it.slot == slot && it.address == item?.assignment?.address }
+        ) others.filterNot { it.room == room && it.slot == RoomSlot.FEEDBACK } else others
         val updated = if (item == null) remaining else {
             val address = item.assignment.address
-            if (item.gatewayKey != gatewayKey || remaining.any { it.address == address }) return false
+            if (item.gatewayKey != gatewayKey) return false
             val assignment = data.assignments.singleOrNull { it.address == address } ?: return false
             val binding = RoomBinding(room, slot, address)
             if (assignment != item.assignment || !binding.matches(assignment)) return false
+            if (slot == RoomSlot.FEEDBACK) {
+                if (remaining.none { it.room == room && it.slot == RoomSlot.LIGHT } ||
+                    address in data.permissions || ControlPolicy.current(data, item)?.binary != true
+                ) return false
+            }
             remaining + binding
         }
         data = data.copy(bindings = updated, error = null)
@@ -295,7 +310,8 @@ internal class LearningSession {
         val unchanged = data.assignments.singleOrNull { it.address == item.address } == cleaned
         data = data.copy(assignments = listOf(cleaned) + data.assignments.filterNot { it.address == item.address },
             permissions = if (unchanged) data.permissions else data.permissions - item.address,
-            bindings = if (unchanged) data.bindings else data.bindings.filterNot { it.address == item.address },
+            bindings = if (unchanged) data.bindings else
+                data.bindings.filterNot { it.address == item.address }.withoutOrphanFeedback(),
             error = null)
     }
 
@@ -304,7 +320,7 @@ internal class LearningSession {
             return error("Bitte zuerst die Sollwertverschiebung unter Lernen entfernen.")
         }
         data = data.copy(assignments = data.assignments.filterNot { it.address == address },
-            bindings = data.bindings.filterNot { it.address == address },
+            bindings = data.bindings.filterNot { it.address == address }.withoutOrphanFeedback(),
             permissions = data.permissions - address, error = null)
     }
 

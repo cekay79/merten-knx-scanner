@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,12 +89,12 @@ internal fun RoomDashboard(
     }
 
     val gateway = state.gateway?.controlKey()
-    val editable = gateway != null && !state.loading && !state.blocked && state.busyAddress == null
+    val editable = gateway != null && !state.loading && !state.blocked && state.busyAddress == null && !state.sync.running
     val online = editable && state.active && state.connected
     var setup by remember(gateway, state.blocked) { mutableStateOf<Setup?>(null) }
-    var review by remember(gateway, state.blocked) { mutableStateOf<Assignment?>(null) }
-    var draft by remember(gateway, state.connected, state.bindings) { mutableStateOf<Draft?>(null) }
-    var chooseLight by remember(gateway, state.connected, state.bindings) { mutableStateOf<HomeRoom?>(null) }
+    var review by remember(gateway, state.blocked, state.sync.running) { mutableStateOf<Assignment?>(null) }
+    var draft by remember(gateway, state.connected, state.bindings, state.sync.running) { mutableStateOf<Draft?>(null) }
+    var chooseLight by remember(gateway, state.connected, state.bindings, state.sync.running) { mutableStateOf<HomeRoom?>(null) }
     val validDraft = draft?.takeIf {
         val live = state.target(it.room)
         state.connected && live != null && live.approved && it.value in live.limits &&
@@ -109,6 +111,9 @@ internal fun RoomDashboard(
     val onReview: (ControlItem) -> Unit = { draft = null; review = it.assignment }
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         DashboardHeader(devices, state, actions, onLearn) { details = true }
+        if (state.connected && state.active && state.items.isNotEmpty() && !state.blocked) {
+            StatusBar(state, online, actions::refresh)
+        }
         val notice = when {
             state.blocked -> "Zum Einrichten oder Schalten zuerst die Lesesitzung beenden."
             state.loading -> null
@@ -176,6 +181,11 @@ internal fun RoomDashboard(
                     }
                 }
                 val explanation = if (state.lastCommands.isEmpty()) "Letzte Buswerte" else "Letzte Buswerte · * letzter bestätigter Befehl"
+                if (HomeRoom.entries.any { state.lightReading(it).stale }) {
+                    Text("Ein? / Aus? · Letzter bekannter Zustand ohne neue Rückmeldung",
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+                }
                 Text("$explanation · Raumnamen zum Zuordnen antippen",
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 10.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -204,7 +214,13 @@ internal fun RoomDashboard(
         if (item != null && item.approved == ControlKind.SWITCH && online) {
             AlertDialog(onDismissRequest = { chooseLight = null },
                 title = { Text("${room.label} · Licht") },
-                text = { Text("Zustand unklar. Prüfe das Licht vor einem weiteren Befehl.") },
+                text = {
+                    val reading = state.lightReading(room)
+                    val last = when (reading.value) { 1 -> "Ein"; 0 -> "Aus"; else -> null }
+                    val note = if (reading.stale && last != null)
+                        listOfNotNull("Zuletzt $last", reading.seen).joinToString(" · ") + ". " else ""
+                    Text("${note}Zustand unklar. Prüfe das Licht vor einem weiteren Befehl.")
+                },
                 confirmButton = {
                     listOf("Aus", "Ein").forEachIndexed { value, label ->
                         Button(onClick = {
@@ -218,14 +234,90 @@ internal fun RoomDashboard(
 }
 
 @Composable
+private fun StatusBar(state: ControlState, enabled: Boolean, refresh: () -> Unit) {
+    val sync = state.sync
+    val total = sync.addresses.size
+    val answers = sync.addresses.count { it in sync.answered && it in sync.fresh }
+    val additional = sync.addresses.count { it in sync.fresh && it !in sync.answered }
+    val missing = total - answers - additional
+    var showReport by remember(state.gateway?.id, sync.addresses) { mutableStateOf(false) }
+    val label = when {
+        sync.running -> "Synchronisiere … ${sync.sent}/$total"
+        total == 0 -> "Status abfragen"
+        else -> listOfNotNull(
+            if (answers == 1) "1 Antwort" else "$answers Antworten",
+            if (additional > 0) "$additional vom Bus" else null,
+            if (missing > 0) "$missing offen" else null
+        ).joinToString(" · ")
+    }
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.widthIn(max = 920.dp).fillMaxWidth().padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).testTag("home.sync")
+            .clickable(enabled = total > 0, role = Role.Button, onClickLabel = "Status je Adresse") { showReport = true }
+            .heightIn(min = 48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f, fill = false),
+                color = if (!sync.running && missing > 0) colors.tertiary else colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium)
+            if (total > 0) Icon(Icons.Default.KeyboardArrowRight, null, modifier = Modifier.size(18.dp))
+        }
+        TextButton(onClick = refresh, enabled = enabled, modifier = Modifier.testTag("home.refresh")) {
+            Icon(Icons.Default.Refresh, null, Modifier.size(17.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Aktualisieren")
+        }
+    }
+    if (showReport) {
+        AlertDialog(onDismissRequest = { showReport = false }, title = { Text("Status je Adresse") },
+            text = {
+                val itemsByAddress = state.items.associateBy { it.assignment.address }
+                val roles = state.bindings.associateBy { it.address }
+                LazyColumn(Modifier.fillMaxWidth().testTag("home.sync.list"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        Text("Eine Antwort bestätigt die Leseabfrage. Ein anderes Bustelegramm kann den Wert ebenfalls aktualisieren. Ohne neue Meldung bleibt der letzte Stand sichtbar.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    items(sync.addresses, key = { it }) { address ->
+                        val role = roles[address]
+                        val item = itemsByAddress[address]
+                        val name = if (role != null) "${role.room.label} · ${role.slot.label}"
+                            else item?.assignment?.let { "${it.room} · ${it.name}" }
+                        val status = when {
+                            address in sync.answered && address !in sync.fresh -> "Antwort vor letztem Befehl"
+                            address in sync.answered -> "Antwort erhalten"
+                            address in sync.fresh -> "Buswert ohne Leseantwort"
+                            sync.running -> "Ausstehend"
+                            else -> "Keine Rückmeldung"
+                        }
+                        Column(Modifier.fillMaxWidth().testTag("home.sync.$address")) {
+                            HorizontalDivider(Modifier.padding(bottom = 6.dp))
+                            if (name != null) Text(name, style = MaterialTheme.typography.titleSmall)
+                            Text("$address · $status", style = MaterialTheme.typography.bodySmall,
+                                color = if (address in sync.fresh) colors.primary else colors.tertiary)
+                            Text(listOfNotNull(item?.value ?: "Kein Wert", item?.seen).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showReport = false }, modifier = Modifier.testTag("home.sync.close")) {
+                    Text("Schließen")
+                }
+            })
+    }
+}
+
+@Composable
 private fun DashboardHeader(
     devices: List<DiscoveredKnxDevice>, state: ControlState, actions: ControlActions,
     onLearn: () -> Unit, onDetails: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
-    val lights = HomeRoom.entries.mapNotNull { state.linked(it, RoomSlot.LIGHT) }
-    val count = lights.count { ControlKind.SWITCH in it.options && state.displayed(it) == 1 }
-    val star = if (lights.any { it.assignment.address in state.lastCommands }) "*" else ""
+    val lights = HomeRoom.entries.map { state.lightReading(it) }.filter { !it.stale && it.value == 1 }
+    val count = lights.size
+    val star = if (lights.any { it.commanded }) "*" else ""
     val subtitle = when {
         state.blocked -> "Lesesitzung aktiv"
         state.connected && count > 0 -> if (count == 1) "1 Licht an$star" else "$count Lichter an$star"
@@ -317,7 +409,9 @@ private fun RoomLine(
     val actual = state.linked(room, RoomSlot.ACTUAL)
     val heat = state.linked(room, RoomSlot.HEAT)
     val color = MaterialTheme.colorScheme
-    val lit = light != null && ControlKind.SWITCH in light.options && state.displayed(light) == 1
+    val reading = state.lightReading(room)
+    val last = reading.value
+    val lit = last == 1 && !reading.stale
     val thermometer: @Composable () -> Unit = {
         TemperaturePad(room, state, target, draft, editable, online, onChange) {
             val command = target?.command
@@ -360,13 +454,26 @@ private fun RoomLine(
         }
         if (room.climate && !stacked) thermometer()
         val approved = light?.approved == ControlKind.SWITCH && ControlKind.SWITCH in light.options
-        val last = light?.let { state.displayed(it) }
-        val commanded = light != null && light.assignment.address in state.lastCommands
+        val source = when {
+            reading.stale -> listOfNotNull("veraltet", reading.seen).joinToString(", ")
+            reading.commanded -> "letzter Befehl"
+            reading.separate -> "Rückmeldung"
+            else -> "letzter Buswert"
+        }
+        val value = when (last) {
+            1 -> "Ein"
+            0 -> "Aus"
+            else -> "?"
+        }
         val label = when {
             light == null -> "Licht zuordnen"
-            !approved -> "Licht gesperrt, Freigabe prüfen"
-            last == null -> "Lichtzustand unklar, Befehl wählen"
-            else -> "Licht " + (if (lit) "ein" else "aus") + (if (commanded) ", letzter Befehl" else ", letzter Buswert")
+            last == null -> "Lichtzustand unklar"
+            else -> "Licht $value, $source"
+        } + when {
+            light == null -> ""
+            !approved -> ", gesperrt, Freigabe prüfen"
+            reading.stale || last == null -> ", Befehl wählen"
+            else -> ""
         }
         Box(modifier = Modifier.width(54.dp).height(48.dp).clip(RoundedCornerShape(16.dp))
             .testTag("home.light.$room")
@@ -376,16 +483,25 @@ private fun RoomLine(
                     light == null -> setup(room, RoomSlot.LIGHT)
                     ControlKind.SWITCH !in light.options -> setup(room, null)
                     !approved -> review(light)
-                    else -> onSwitch(light, last?.let { 1 - it })
+                    else -> onSwitch(light, last?.takeUnless { reading.stale }?.let { 1 - it })
                 }
             }, contentAlignment = Alignment.Center) {
             when {
-                !approved -> Box(Modifier.size(50.dp, 32.dp).background(color.surfaceVariant, CircleShape),
+                light == null -> Box(Modifier.size(50.dp, 32.dp).background(color.surfaceVariant, CircleShape),
                     contentAlignment = Alignment.Center) {
-                    Icon(if (light == null) Icons.Default.Add else Icons.Default.Lock, null,
-                        tint = if (light == null) color.secondary else color.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.Add, null, tint = color.secondary, modifier = Modifier.size(19.dp))
                 }
-                last == null -> Text("?", color = color.tertiary, fontWeight = FontWeight.Bold)
+                !approved || reading.stale || last == null -> {
+                    val uncertain = reading.stale || last == null
+                    val tint = if (uncertain) color.onTertiaryContainer else color.onSurfaceVariant
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.size(54.dp, 32.dp).background(
+                            if (uncertain) color.tertiaryContainer else color.surfaceVariant, CircleShape)) {
+                        if (!approved) Icon(Icons.Default.Lock, null, tint = tint, modifier = Modifier.size(13.dp))
+                        Text(if (reading.stale && last != null) "$value?" else value,
+                            color = tint, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
                 else -> {
                     val alpha = if (online) 1f else .52f
                     Box(Modifier.size(52.dp, 32.dp).background(
@@ -396,7 +512,7 @@ private fun RoomLine(
                             BulbIcon(if (lit) ink else Color(0xFF3B4D59), Modifier.size(17.dp))
                         }
                     }
-                    if (commanded) Text("*", Modifier.align(Alignment.TopEnd), color = color.tertiary)
+                    if (reading.commanded) Text("*", Modifier.align(Alignment.TopEnd), color = color.tertiary)
                 }
             }
         }

@@ -54,6 +54,68 @@ class KnxControlLinkTest {
         assertTrue(sent.isEmpty())
     }
 
+    @Test fun readsAreTargetedAndHaveNoValueOrWriteBits() = runBlocking {
+        assertEquals(Result.NOT_CONNECTED, link.read("0/0/1"))
+        connect { link.onAck(ack(sent.lastIndex)) } // No L_Data.con or GroupResponse required here.
+        for (invalid in listOf("0/0/0", "32/0/1", "1/8/1", "1/0/256", "1/0/-1",
+            "1/0/01", " 1/0/1", "1/0/1\n", "1.0.1", "1/0", "1/0/1/1", "")) {
+            assertEquals(invalid, Result.REJECTED, link.read(invalid))
+        }
+        assertTrue(sent.isEmpty())
+        assertEquals(Result.READ_ACKNOWLEDGED, link.read("0/0/1"))
+        assertEquals(Result.READ_ACKNOWLEDGED, link.read("31/7/255"))
+        assertEquals("06 10 04 20 00 15 04 FA 00 00 11 00 BC E0 00 00 00 01 01 00 00",
+            KnxProtocolParser.toHexString(sent.first()))
+        assertEquals("06 10 04 20 00 15 04 FA 01 00 11 00 BC E0 00 00 FF FF 01 00 00",
+            KnxProtocolParser.toHexString(sent.last()))
+        link.close()
+        assertEquals(Result.NOT_CONNECTED, link.read("0/0/1"))
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun readsAndWritesShareSequenceButNeverConfirmEachOther() = runBlocking {
+        connect { packet ->
+            val seq = sent.lastIndex
+            assertEquals(seq, packet[8].toInt() and 0xFF)
+            link.onAck(ack(seq))
+            if (seq == 1) {
+                link.onConfirmation(confirmation(sent.first())) // Delayed read con for the same group.
+                link.onConfirmation(confirmation(packet, rejected = true))
+            }
+        }
+        assertEquals(Result.READ_ACKNOWLEDGED, link.read(move.address))
+        assertEquals(Result.REJECTED, link.send(move))
+        assertEquals(Result.READ_ACKNOWLEDGED, link.read(move.address))
+        assertEquals(listOf(0, 0x81, 0), sent.map { it.last().toInt() and 0xFF })
+        assertFalse(link.isClosed)
+    }
+
+    @Test fun missingReadAckInvalidatesChannelEvenWithPositiveConfirmation() = runBlocking {
+        connect { packet ->
+            link.onConfirmation(confirmation(packet))
+            link.onAck(ack(1))
+            clock.addAndGet(1_001)
+            link.onAck(ack(0))
+        }
+        assertEquals(Result.UNKNOWN, link.read(move.address))
+        assertTrue(link.isClosed)
+        assertEquals(Result.NOT_CONNECTED, link.send(move))
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun pendingReadNeverQueuesWritesAndNegativeAckEndsChannel() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        connect { started.complete(Unit) }
+        val first = async { link.read(move.address) }
+        withTimeout(2_000) { started.await() }
+        assertEquals(Result.BUSY, link.send(move))
+        assertEquals(Result.BUSY, link.read(stop.address))
+        link.onAck(ack(0, 0x21))
+        assertEquals(Result.REJECTED, first.await())
+        assertTrue(link.isClosed)
+        assertEquals(1, sent.size)
+    }
+
     @Test fun orderedAndReorderedConfirmationsAdvanceIndependentClientCounter() = runBlocking {
         connect { packet ->
             val seq = sent.lastIndex and 0xFF
@@ -125,6 +187,7 @@ class KnxControlLinkTest {
         val first = async { link.send(move) }
         withTimeout(2_000) { started.await() }
         assertEquals(Result.BUSY, link.send(stop))
+        assertEquals(Result.BUSY, link.read(move.address))
         link.close()
         assertEquals(Result.UNKNOWN, first.await())
         assertEquals(1, sent.size)

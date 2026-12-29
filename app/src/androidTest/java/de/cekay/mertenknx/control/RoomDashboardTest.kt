@@ -33,15 +33,17 @@ class RoomDashboardTest {
     private fun item(slot: RoomSlot, address: String, kind: ControlKind?, current: Int) = ControlItem(
         Assignment(address, "Kochbereich", slot.label, slot.type), listOfNotNull(kind),
         null, null, null, null, current, gateway.controlKey())
-    private val lamp = item(RoomSlot.LIGHT, "1/1/1", ControlKind.SWITCH, 0)
+    private val lamp = item(RoomSlot.LIGHT, "1/1/1", ControlKind.SWITCH, 0).copy(binary = true)
     private val sensor = item(RoomSlot.ACTUAL, "1/1/2", null, 208)
     private val temp = item(RoomSlot.TARGET, "1/1/3", ControlKind.SETPOINT, 210)
     private var state by mutableStateOf(ControlState(gateway = gateway, items = listOf(lamp, sensor, temp)))
     private val sends = mutableListOf<Pair<String, Int>>()
+    private var refreshes = 0
 
     private val fake = object : DashboardActions {
         override fun select(device: DiscoveredKnxDevice) { error("Unexpected selection") }
         override fun connect() { state = state.copy(active = true, connected = true) }
+        override fun refresh() { refreshes++ }
         override fun disconnect() { state = state.copy(active = false, connected = false) }
         override fun approve(item: ControlItem, kind: ControlKind?) {
             state = state.copy(items = state.items.map { if (it == item) item.copy(approved = kind) else it })
@@ -103,6 +105,72 @@ class RoomDashboardTest {
             assertTrue(state.bindings.isEmpty())
             assertEquals(ControlKind.SWITCH, state.items.first().approved)
         }
+    }
+
+    @Test
+    fun statusProgressPreventsWritesAndDistinguishesRepliesFromBusUpdates() {
+        val addresses = listOf("1/1/1", "1/1/2", "1/1/3")
+        val reading = StatusSync(addresses = addresses, sent = 1, running = true)
+        fake.bind(room, RoomSlot.LIGHT, lamp, gateway.controlKey())
+        fake.approve(lamp, ControlKind.SWITCH)
+        fake.connect()
+        state = state.copy(sync = reading)
+        show()
+        node("home.sync").assertTextContains("Synchronisiere … 1/3")
+        node("home.light.KITCHEN").assertIsNotEnabled()
+        node("home.setup.KITCHEN").assertIsNotEnabled()
+        node("home.refresh").assertIsNotEnabled()
+        node("home.disconnect").assertIsEnabled()
+        ui.runOnIdle {
+            state = state.copy(sync = reading.copy(running = false, sent = 3,
+                answered = setOf("1/1/1"), fresh = setOf("1/1/1", "1/1/2")))
+        }
+        node("home.sync").assertTextContains("1 Antwort · 1 vom Bus · 1 offen").performClick()
+        node("home.sync.list").performScrollToIndex(1)
+        ui.onNodeWithText("1/1/1 · Antwort erhalten").assertExists()
+        node("home.sync.list").performScrollToIndex(2)
+        ui.onNodeWithText("1/1/2 · Buswert ohne Leseantwort").assertExists()
+        node("home.sync.list").performScrollToIndex(3)
+        ui.onNodeWithText("1/1/3 · Keine Rückmeldung").assertExists()
+        node("home.sync.close").performClick()
+        node("home.refresh").performClick()
+        ui.runOnIdle {
+            assertEquals(1, refreshes)
+            assertTrue(sends.isEmpty())
+        }
+    }
+
+    @Test
+    fun separateLightFeedbackControlsDisplayButOnlyCommandAddressGetsWrites() {
+        val address = "1/1/8"
+        val report = item(RoomSlot.FEEDBACK, address, null, 1).copy(binary = true, seen = "12:04")
+        val read = StatusSync(addresses = listOf(address), sent = 1)
+        state = state.copy(items = listOf(lamp, report, sensor))
+        fake.bind(room, RoomSlot.LIGHT, lamp, gateway.controlKey())
+        fake.approve(lamp, ControlKind.SWITCH)
+        show()
+        tap("home.setup.KITCHEN")
+        tap("binding.slot.FEEDBACK")
+        node("binding.pick.1/1/1").assertDoesNotExist()
+        node("binding.pick.1/1/2").assertDoesNotExist()
+        node("binding.pick.$address").performClick()
+        node("binding.review.FEEDBACK").assertDoesNotExist()
+        node("binding.done").performClick()
+        ui.runOnIdle {
+            fake.connect()
+            state = state.copy(sync = read)
+        }
+        node("home.light.KITCHEN").assertTextContains("Ein?")
+        tap("home.light.KITCHEN")
+        ui.onNodeWithText("Zuletzt Ein · 12:04", substring = true).assertExists()
+        ui.onNodeWithText("Abbrechen").performClick()
+        ui.runOnIdle {
+            assertTrue(sends.isEmpty())
+            state = state.copy(sync = read.copy(answered = setOf(address), fresh = setOf(address)))
+        }
+        ui.onNodeWithText("1 Licht an").assertExists()
+        tap("home.light.KITCHEN")
+        ui.runOnIdle { assertEquals(listOf("1/1/1" to 0), sends) }
     }
 
     @Test

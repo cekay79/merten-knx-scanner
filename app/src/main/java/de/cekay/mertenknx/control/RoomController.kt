@@ -3,6 +3,7 @@ package de.cekay.mertenknx.control
 import android.os.SystemClock
 import de.cekay.mertenknx.knx.BusMonitorEvent
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
+import de.cekay.mertenknx.knx.KnxBusTelegram
 import de.cekay.mertenknx.knx.KnxControlLink
 import de.cekay.mertenknx.knx.KnxControlResult
 import de.cekay.mertenknx.learning.BusController
@@ -37,12 +38,15 @@ internal class RoomController(
         val connected: Boolean = false,
         val busy: String? = null,
         val feedback: String? = null,
-        val commands: Map<String, Int?> = emptyMap()
+        val commands: Map<String, Int?> = emptyMap(),
+        val sync: StatusSync = StatusSync()
     )
 
     private var visible = false
     private var link: KnxControlLink? = null
     private var receiver: Job? = null
+    private var synchronizer: Job? = null
+    private var round: ReadRound? = null
     private var expiresAt = 0L
     private val connection = MutableStateFlow(Connection())
     private var current: Connection
@@ -67,7 +71,8 @@ internal class RoomController(
                 .joinToString("\n").ifBlank { null },
             items = ControlPolicy.items(data),
             bindings = data.bindings,
-            lastCommands = if (sameGateway(data, session.device)) session.commands else emptyMap()
+            lastCommands = if (sameGateway(data, session.device)) session.commands else emptyMap(),
+            sync = if (sameGateway(data, session.device)) session.sync else StatusSync()
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(), ControlState(loading = true))
 
@@ -115,18 +120,14 @@ internal class RoomController(
                 open(device, owner).collect { event ->
                     if (link !== owner || !sameGateway(bus.state.value, device)) return@collect
                     when (event) {
-                        is BusMonitorEvent.StatusChanged -> current = current.copy(
-                            status = event.statusText, connected = event.isConnected)
-                        is BusMonitorEvent.TelegramReceived -> {
-                            val before = bus.state.value
-                            bus.session.observeMapped(event.telegram)
-                            val after = bus.state.value
-                            val address = event.telegram.destinationAddress
-                            if (before.groups !== after.groups && address in current.commands) {
-                                current = current.copy(commands = current.commands - address)
-                            }
-                            if (before.permissions !== after.permissions) bus.flush()
+                        is BusMonitorEvent.StatusChanged -> {
+                            val start = event.isConnected && !current.connected
+                            if (!event.isConnected) stopSync()
+                            current = current.copy(status = event.statusText, connected = event.isConnected,
+                                sync = if (event.isConnected) current.sync else StatusSync())
+                            if (start) refresh()
                         }
+                        is BusMonitorEvent.TelegramReceived -> receive(event.telegram)
                     }
                 }
             } catch (e: CancellationException) {
@@ -143,9 +144,74 @@ internal class RoomController(
         }
     }
 
+    private fun receive(telegram: KnxBusTelegram) {
+        val address = telegram.destinationAddress
+        val scan = round
+        // Keep the last measurement when a read returns an unrelated format or regulator.
+        if (telegram.apciType == "GroupResponse" && scan?.target(address)?.accepts(telegram) == false) return
+        val before = bus.state.value
+        bus.session.observeMapped(telegram)
+        val after = bus.state.value
+        if (before.groups === after.groups) return
+        current = current.copy(
+            commands = current.commands - address,
+            sync = scan?.received(current.sync, telegram, SystemClock.elapsedRealtime()) ?: current.sync
+        )
+        if (before.permissions !== after.permissions) bus.flush()
+    }
+
+    private fun stopSync() {
+        round = null
+        synchronizer?.cancel()
+        synchronizer = null
+    }
+
+    /** Only the explicitly opened control tunnel can originate reads. No write can queue behind a read. */
+    override fun refresh() {
+        val owner = link ?: return
+        if (!visible || !current.connected || current.busy != null || current.sync.running ||
+            !sameGateway(bus.state.value, current.device)) return
+        val snapshot = bus.state.value
+        val scan = ReadRound(snapshot.readTargets())
+        round = scan
+        current = current.copy(sync = scan.initial)
+        if (!scan.initial.running) return
+        synchronizer = scope.launch {
+            for ((index, address) in scan.initial.addresses.withIndex()) {
+                if (index > 0) delay(ReadRound.SPACING_MS)
+                if (link !== owner || round !== scan) return@launch
+                val data = bus.state.value
+                if (!visible || !current.connected || owner.isClosed || SystemClock.elapsedRealtime() >= expiresAt ||
+                    !sameGateway(data, current.device) || snapshot.assignments !== data.assignments ||
+                    snapshot.bindings !== data.bindings) {
+                    close("Statusabfrage beendet. Bitte neu verbinden.")
+                    return@launch
+                }
+                // A fast device may answer before the tunnel ACK. Register before dispatch.
+                scan.requested(address, SystemClock.elapsedRealtime())
+                val result = owner.read(address)
+                if (link !== owner || round !== scan) return@launch
+                if (result != KnxControlResult.READ_ACKNOWLEDGED) {
+                    close("Gateway hat die Leseanfrage für $address nicht bestätigt. Bitte neu verbinden.")
+                    return@launch
+                }
+                current = current.copy(sync = current.sync.copy(sent = index + 1))
+            }
+            // Overlapping reply windows: silent sensors add just one final wait to the batch.
+            withTimeoutOrNull(ReadRound.RESPONSE_MS) {
+                connection.first { it.sync.answered.size == scan.initial.addresses.size }
+            }
+            if (link === owner && round === scan) {
+                current = current.copy(sync = current.sync.copy(running = false))
+                bus.flush()
+            }
+        }
+    }
+
     private fun close(reason: String) {
         val old = link
         link = null
+        stopSync()
         old?.close()
         receiver?.cancel()
         receiver = null
@@ -158,7 +224,7 @@ internal class RoomController(
     override fun disconnect() = close("Steuerung getrennt.")
 
     override fun approve(item: ControlItem, kind: ControlKind?) {
-        if (!visible || current.busy != null) return
+        if (!visible || current.busy != null || current.sync.running) return
         val message = when {
             !bus.session.approve(item, kind) -> "Zuordnung hat sich geändert. Bitte erneut prüfen."
             kind == null -> "Freigabe für ${item.assignment.address} widerrufen."
@@ -169,15 +235,27 @@ internal class RoomController(
     }
 
     override fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean {
-        if (!visible || current.busy != null ||
+        if (!visible || current.busy != null || current.sync.running ||
             !bus.session.bind(room, slot, item, gatewayKey)) return false
+        if (current.connected) {
+            // A rebind changes which group supplies feedback. Rebuild the listener, without
+            // sending anything or treating an old command value as new feedback.
+            val next = ReadRound(bus.state.value.readTargets())
+            round = next
+            val addresses = next.initial.addresses
+            val previous = current.sync
+            val keep = previous.addresses.intersect(addresses.toSet())
+            current = current.copy(sync = StatusSync(addresses, sent = keep.size,
+                answered = previous.answered.intersect(keep), fresh = previous.fresh.intersect(keep)),
+                commands = current.commands.filterKeys { it in keep })
+        }
         bus.flush()
         return true
     }
 
     override fun sendBound(room: HomeRoom, slot: RoomSlot, item: ControlItem, value: Int) {
         val data = bus.state.value
-        if (slot == RoomSlot.ACTUAL || slot == RoomSlot.HEAT || (!room.climate && slot != RoomSlot.LIGHT) ||
+        if (slot == RoomSlot.ACTUAL || slot == RoomSlot.HEAT || slot == RoomSlot.FEEDBACK || !room.supports(slot) ||
             item.assignment.type != slot.type ||
             data.bindings.singleOrNull { it.room == room && it.slot == slot }?.address != item.assignment.address
         ) return
@@ -186,7 +264,7 @@ internal class RoomController(
 
     override fun send(item: ControlItem, value: Int) {
         val owner = link ?: return
-        if (!visible || !current.connected || current.busy != null) return
+        if (!visible || !current.connected || current.busy != null || current.sync.running) return
         if (owner.isClosed || SystemClock.elapsedRealtime() >= expiresAt ||
             !sameGateway(bus.state.value, current.device)) {
             close("Verbindung abgelaufen. Bitte erneut verbinden.")
@@ -200,7 +278,10 @@ internal class RoomController(
         }
         val before = bus.state.value
         val observed = before.groups.firstOrNull { it.address == command.address }
-        current = current.copy(busy = command.address, feedback = null)
+        val status = before.bindings.feedbackFor(command.address)
+        // Do this before dispatch. A true feedback indication can race ahead of the write ACK.
+        current = current.copy(busy = command.address, feedback = null,
+            sync = current.sync.copy(fresh = current.sync.fresh - (status ?: command.address)))
         scope.launch {
             val result = try {
                 owner.send(command)
@@ -217,7 +298,7 @@ internal class RoomController(
                 // Some tunnels never echo our own writes as bus observations. Preserve only a
                 // separately labelled command baseline. A real indication always takes priority.
                 var commands = current.commands
-                if (command.kind in listOf(ControlKind.SWITCH, ControlKind.SETPOINT) &&
+                if (status == null && command.kind in listOf(ControlKind.SWITCH, ControlKind.SETPOINT) &&
                     observed === bus.state.value.groups.firstOrNull { it.address == command.address }) {
                     commands = when (result) {
                         KnxControlResult.CONFIRMED -> commands + (command.address to command.value)
