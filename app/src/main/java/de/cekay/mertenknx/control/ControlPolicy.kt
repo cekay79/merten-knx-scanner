@@ -36,7 +36,8 @@ data class ControlItem(
     val current: Int?,
     val gatewayKey: String,
     val base: Int? = null,
-    val temperatureReceivedAtMs: Long? = null
+    val temperatureReceivedAtMs: Long? = null,
+    val binary: Boolean = false
 )
 
 data class ControlState(
@@ -51,7 +52,8 @@ data class ControlState(
     val items: List<ControlItem> = emptyList(),
     val bindings: List<RoomBinding> = emptyList(),
     // Session only. A null value means delivery was uncertain. Never mix with observed bus data.
-    val lastCommands: Map<String, Int?> = emptyMap()
+    val lastCommands: Map<String, Int?> = emptyMap(),
+    val sync: StatusSync = StatusSync()
 )
 
 interface ControlActions {
@@ -63,12 +65,13 @@ interface ControlActions {
 }
 
 internal interface DashboardActions : ControlActions {
+    fun refresh() {}
     fun bind(room: HomeRoom, slot: RoomSlot, item: ControlItem?, gatewayKey: String): Boolean
     fun sendBound(room: HomeRoom, slot: RoomSlot, item: ControlItem, value: Int)
 }
 
 internal fun ControlState.linked(room: HomeRoom, slot: RoomSlot): ControlItem? {
-    if (!room.climate && slot != RoomSlot.LIGHT) return null
+    if (!room.supports(slot)) return null
     val binding = bindings.singleOrNull { it.room == room && it.slot == slot } ?: return null
     return items.singleOrNull {
         it.assignment.address == binding.address && it.assignment.type == slot.type &&
@@ -87,6 +90,10 @@ internal fun DiscoveredKnxDevice.controlKey() =
  * Require both a compatible history and the user's explicit per-address approval.
  */
 internal object ControlPolicy {
+    // A one-bit response is enough to display a state. A write grant still requires write history.
+    private fun GroupStats.isBinary(): Boolean = !mixedEncoding && inlineValue &&
+        maxInline in 0..1 && payload.size == 1 && payload.first() in 0..1
+
     private fun temperature(stats: GroupStats): Double? {
         val bytes = stats.payload
         if (stats.inlineValue || bytes.size != 2 || stats.mixedEncoding) return null
@@ -96,7 +103,7 @@ internal object ControlPolicy {
 
     fun compatible(item: Assignment, stats: GroupStats?): ControlKind? {
         if (stats == null || stats.address != item.address || stats.mixedEncoding || stats.writes == 0) return null
-        val binary = stats.inlineValue && stats.maxInline <= 1
+        val binary = stats.isBinary()
         val percent = !stats.inlineValue && stats.payload.size == 1
         return when (item.type) {
             FunctionType.LIGHT -> if (binary) ControlKind.SWITCH else null
@@ -120,14 +127,17 @@ internal object ControlPolicy {
         val key = state.gateway?.controlKey() ?: return emptyList()
         if (state.loading) return emptyList()
         val byAddress = state.groups.associateBy { it.address }
+        val lightFeedback = state.bindings.filter { it.slot == RoomSlot.FEEDBACK }.map { it.address }.toSet()
         val time = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMANY)
         return state.assignments.map { item ->
             val stats = byAddress[item.address]
             val base = if (item.type == FunctionType.OFFSET) state.checkedBase(item) else null
             val verified = item.profile?.target?.let { byAddress[it] }?.takeIf { base != null && it.confirmedShift != null }
+            val binary = item.type == FunctionType.LIGHT && stats?.isBinary() == true
+            val statusOnly = item.address in lightFeedback
             val feedback = item.type == FunctionType.SETPOINT && state.assignments.any { it.profile?.target == item.address }
             val kind = when {
-                feedback || item.type == FunctionType.OFFSET && base == null -> null
+                statusOnly || feedback || item.type == FunctionType.OFFSET && base == null -> null
                 else -> compatible(item, stats)
             }
             // Even while changes are arriving out of order, allow revoking a previous offset grant.
@@ -136,6 +146,7 @@ internal object ControlPolicy {
                     item.type == FunctionType.OFFSET && it.kind == ControlKind.OFFSET)
             }?.kind
             val hint = when {
+                statusOnly -> "Licht-Rückmeldung · nur Anzeige"
                 feedback -> "Sollwertmeldung · über die Verschiebung regeln"
                 item.type == FunctionType.HEAT -> "Stellwert · nur Anzeige"
                 item.type == FunctionType.OFFSET && base == null ->
@@ -153,6 +164,7 @@ internal object ControlPolicy {
                 stats?.let(::temperature) else null
             val raw = stats?.payload?.singleOrNull()
             val current = when {
+                item.type == FunctionType.LIGHT -> raw?.takeIf { binary }
                 item.type == FunctionType.OFFSET -> verified?.confirmedShift ?: stats?.halfDegrees(-30..30)
                 item.type == FunctionType.HEAT -> raw?.takeIf { stats?.inlineValue == false && !stats.mixedEncoding }
                     ?.let { (it * 100.0 / 255).roundToInt() }
@@ -166,7 +178,7 @@ internal object ControlPolicy {
                 item.type == FunctionType.OFFSET -> current?.let { String.format(Locale.GERMANY, "%+.1f K", it / 10.0) }
                 item.type == FunctionType.HEAT -> current?.let { "$it %" }
                 temp != null -> String.format(Locale.GERMANY, "%.1f °C", temp)
-                kind == ControlKind.SWITCH -> if (raw == 1) "Ein" else "Aus"
+                item.type == FunctionType.LIGHT -> current?.let { if (it == 1) "Ein" else "Aus" }
                 kind == ControlKind.MOVE -> if (raw == 1) "Ab" else "Auf"
                 kind == ControlKind.STOP -> "Stopp/Schritt"
                 kind == ControlKind.LEVEL || kind == ControlKind.POSITION -> "$current %"
@@ -178,10 +190,12 @@ internal object ControlPolicy {
                 else -> stats?.valueLabel
             }
             val isActual = item.type == FunctionType.TEMPERATURE
-            val seenAtMs = (verified ?: stats)?.lastSeenMs?.takeIf { it > 0L && (!isActual || current != null) }
+            val seenAtMs = (verified ?: stats)?.lastSeenMs?.takeIf {
+                it > 0L && (current != null || !isActual && item.type != FunctionType.LIGHT)
+            }
             ControlItem(item, listOfNotNull(kind), approved, value,
                 seenAtMs?.let { time.format(Date(it)) }, hint, current, key, base,
-                temperatureReceivedAtMs = if (isActual) seenAtMs else null)
+                temperatureReceivedAtMs = if (isActual) seenAtMs else null, binary = binary)
         }
     }
 

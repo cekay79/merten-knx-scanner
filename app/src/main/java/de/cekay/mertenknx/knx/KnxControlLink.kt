@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class KnxControlResult(val message: String) {
+    READ_ACKNOWLEDGED("Leseanfrage vom Gateway angenommen. Antwort offen."),
     CONFIRMED("Busübertragung bestätigt. Gerätezustand offen."),
     REJECTED("Befehl abgelehnt. Ziel und Verbindung prüfen."),
     UNKNOWN("Übertragung unklar. Zustand vor erneutem Senden prüfen."),
@@ -20,11 +21,11 @@ internal enum class KnxControlResult(val message: String) {
 }
 
 /**
- * One control tunnel, one outstanding GroupWrite. There is no outgoing command
+ * One control tunnel, one outstanding read or write. There is no outgoing command
  * queue or retransmission. Link ownership ends irrevocably on close.
  */
 internal class KnxControlLink(private val now: () -> Long = { SystemClock.elapsedRealtime() }) {
-    private class Pending(val command: ControlCommand, val cemi: ByteArray, val sequence: Int) {
+    private class Pending(val write: ControlCommand?, val cemi: ByteArray, val sequence: Int) {
         val result = CompletableDeferred<KnxControlResult>()
         var sentAt: Long? = null
         var acknowledged = false
@@ -54,19 +55,25 @@ internal class KnxControlLink(private val now: () -> Long = { SystemClock.elapse
         return true
     }
 
-    suspend fun send(command: ControlCommand): KnxControlResult {
+    suspend fun send(command: ControlCommand): KnxControlResult = exchange(command) {
+        if (ControlCodec.isValid(command)) ControlCodec.encode(command) else null
+    }
+
+    /** Only the tunnel ACK is awaited. A GroupResponse arrives independently as a bus event. */
+    suspend fun read(address: String): KnxControlResult = exchange(null) { ControlCodec.encodeRead(address) }
+
+    private suspend fun exchange(write: ControlCommand?, encode: () -> ByteArray?): KnxControlResult {
         currentCoroutineContext().ensureActive()
         val requestedAt = now()
         val request = synchronized(this) {
             if (isClosed || transmit == null) return KnxControlResult.NOT_CONNECTED
             if (pending != null) return KnxControlResult.BUSY
-            if (!ControlCodec.isValid(command)) return KnxControlResult.REJECTED
-            val cemi = ControlCodec.encode(command)
-            if (cemi.toList() in unconfirmed) {
+            val cemi = encode() ?: return KnxControlResult.REJECTED
+            if (write != null && cemi.toList() in unconfirmed) {
                 close()
                 return KnxControlResult.NOT_CONNECTED
             }
-            Pending(command, cemi, nextSequence).also { pending = it }
+            Pending(write, cemi, nextSequence).also { pending = it }
         }
         try {
             // Reserve before dispatch so that simultaneous taps cannot form a backlog.
@@ -129,7 +136,8 @@ internal class KnxControlLink(private val now: () -> Long = { SystemClock.elapse
         }
         nextSequence = (nextSequence + 1) and 0xFF
         request.acknowledged = true
-        completeIfReady(request)
+        if (request.write == null) finish(KnxControlResult.READ_ACKNOWLEDGED)
+        else completeIfReady(request)
     }
 
     /** Only new inbound frames previously validated by MonitorTunnel reach here. */
@@ -137,7 +145,9 @@ internal class KnxControlLink(private val now: () -> Long = { SystemClock.elapse
     fun onConfirmation(cemi: ByteArray) {
         val request = activeRequest() ?: return
         if (request.confirmation != null) return
-        request.confirmation = ControlCodec.confirmation(request.command, cemi, source) ?: return
+        // A delayed read confirmation cannot match a write, even to the same group (different APCI).
+        val write = request.write ?: return
+        request.confirmation = ControlCodec.confirmation(write, cemi, source) ?: return
         completeIfReady(request)
     }
 

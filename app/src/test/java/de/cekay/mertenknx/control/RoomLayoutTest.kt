@@ -1,6 +1,7 @@
 package de.cekay.mertenknx.control
 
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
+import de.cekay.mertenknx.knx.KnxBusTelegram
 import de.cekay.mertenknx.knx.MertenMatchTier
 import de.cekay.mertenknx.learning.Assignment
 import de.cekay.mertenknx.learning.FunctionType
@@ -37,6 +38,11 @@ class RoomLayoutTest {
     private val kitchen = HomeRoom.KITCHEN
     private val slot = RoomSlot.LIGHT
     private val binding = RoomBinding(kitchen, slot, light.address)
+    private val feedback = RoomBinding(kitchen, RoomSlot.FEEDBACK, second.address)
+    private val status = inventory.groups.single().copy(address = second.address, payload = listOf(0))
+    private val paired = inventory.copy(groups = inventory.groups + status, bindings = listOf(binding, feedback))
+    private val report = KnxBusTelegram("1", "12:02", "1.1.12", second.address, true,
+        "GroupResponse", "", "", "Test", payload = listOf(1), inlineValue = true)
 
     private fun session(saved: Inventory = inventory) = LearningSession().apply {
         select(gateway)
@@ -162,5 +168,114 @@ class RoomLayoutTest {
         assertEquals(1, state.displayed(item))
         assertEquals(0, state.copy(lastCommands = mapOf(light.address to 0)).displayed(item))
         assertNull(state.copy(lastCommands = mapOf(light.address to null)).displayed(item))
+    }
+
+    @Test
+    fun `hall feedback needs a separate binary address and accepts response only history`() {
+        val hall = HomeRoom.HALL_1
+        val role = RoomSlot.FEEDBACK
+        with(session()) {
+            assertTrue(bind(hall, slot, item(light), key))
+            assertFalse(bind(hall, role, item(light), key))
+            assertFalse(bind(hall, role, item(second).copy(binary = true), key))
+            observeMapped(report)
+            assertTrue(item(second).binary)
+            assertEquals("Ein", item(second).value)
+            assertFalse(bind(kitchen, role, item(second), key))
+            assertTrue(bind(hall, role, item(second), key))
+            assertFalse(bind(kitchen, slot, item(second), key))
+            val saved = restart().state.value
+            assertEquals(state.value.bindings, saved.bindings)
+            val dashboard = ControlState(gateway = gateway, bindings = saved.bindings, items = ControlPolicy.items(saved))
+            assertEquals(1, dashboard.linked(hall, role)?.current)
+            assertTrue(saved.permissions.isEmpty())
+        }
+    }
+
+    @Test
+    fun `already approved address must be revoked before binding and feedback never authorizes commands`() {
+        with(session(paired.copy(bindings = listOf(binding)))) {
+            assertTrue(approve(item(light), ControlKind.SWITCH))
+            assertTrue(approve(item(second), ControlKind.SWITCH))
+            val stale = item(second)
+            assertFalse(bind(kitchen, RoomSlot.FEEDBACK, stale, key))
+            assertTrue(approve(stale, null))
+            assertTrue(bind(kitchen, RoomSlot.FEEDBACK, item(second), key))
+            assertEquals("Aus", item(second).value)
+            assertTrue(item(second).options.isEmpty())
+            assertFalse(approve(stale, ControlKind.SWITCH))
+            assertNull(ControlPolicy.command(state.value, stale, 1))
+            val contaminated = state.value.copy(permissions = state.value.permissions +
+                (second.address to Permission(key, ControlKind.SWITCH)))
+            assertNull(ControlPolicy.command(contaminated, stale, 1))
+            val restored = Inventory.decode(paired.copy(permissions = contaminated.permissions).encode())
+            assertEquals(setOf(light.address), restored.permissions.keys)
+            assertEquals(light.address, ControlPolicy.command(state.value, item(light), 0)?.address)
+        }
+    }
+
+    @Test
+    fun `light replacement removal and relabeling detach only that lights feedback`() {
+        val third = light.copy(address = "1/1/5")
+        val original = paired.copy(assignments = paired.assignments + third)
+        with(session(original)) {
+            assertTrue(bind(kitchen, slot, item(third), key))
+            assertEquals(listOf(binding.copy(address = third.address)), restart().state.value.bindings)
+        }
+        with(session(paired)) {
+            assertTrue(bind(kitchen, slot, null, key))
+            assertTrue(state.value.bindings.isEmpty())
+        }
+        with(session(paired)) {
+            save(light.copy(name = "Neu"))
+            assertTrue(state.value.bindings.isEmpty())
+        }
+        with(session(paired)) {
+            remove(second.address)
+            assertEquals(listOf(binding), state.value.bindings)
+        }
+        with(session(paired)) {
+            remove(light.address)
+            assertTrue(state.value.bindings.isEmpty())
+        }
+        val orphan = paired.copy(bindings = listOf(feedback),
+            permissions = mapOf(second.address to Permission(key, ControlKind.SWITCH)))
+        val restored = Inventory.decode(orphan.encode())
+        assertTrue(restored.permissions.isEmpty())
+        assertTrue(restored.bindings.isEmpty())
+    }
+
+    @Test
+    fun `unreadable light observations are unknown and never selectable as feedback`() {
+        for (invalid in listOf(status.copy(inlineValue = false), status.copy(maxInline = 3),
+            status.copy(mixedEncoding = true))) {
+            with(session(inventory.copy(groups = inventory.groups + invalid, bindings = listOf(binding)))) {
+                assertFalse(item(second).binary)
+                assertNull(item(second).value)
+                assertNull(item(second).current)
+                assertNull(item(second).seen)
+                assertFalse(bind(kitchen, RoomSlot.FEEDBACK, item(second), key))
+            }
+        }
+    }
+
+    @Test
+    fun `clearing observations keeps feedback protected and live reports refresh its value`() {
+        for (mode in listOf(SessionMode.LIVE, SessionMode.GUIDED)) {
+            val restored = session(paired).apply { clearObservations() }.restart()
+            with(restored) {
+                assertEquals(paired.bindings, state.value.bindings)
+                assertNull(item(second).current)
+                begin(mode, 60_000L, 0L)
+                connection("Online", true)
+                accept(report.copy(apciType = "GroupWrite"), 100L)
+                assertEquals(1, item(second).current)
+                accept(report.copy(payload = listOf(0)), 200L)
+                assertEquals(0, item(second).current)
+                end("Ende")
+                assertTrue(item(second).options.isEmpty())
+                assertFalse(approve(item(second), ControlKind.SWITCH))
+            }
+        }
     }
 }

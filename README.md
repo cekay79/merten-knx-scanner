@@ -10,11 +10,27 @@ Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine loka
 4. Eine bekannte private Geräteadresse kann unter **+ KNX-IP** zusätzlich geprüft werden. **Heimrouter** bezeichnet den Router des Heimnetzes. Die App richtet keine Routen ein und ändert keine Adressen.
 5. Mit **Tunnel-Test** lässt sich die direkte Erreichbarkeit gesondert prüfen. Bei fehlendem Rückweg die Netzkonfiguration prüfen lassen. Eine Antwort über die Gruppe allein beweist keine nutzbare Tunnelverbindung.
 
+## Status beim Verbinden ab 1.7.0
+
+Öffne **Bedienen → Verbinden**. Sobald der geprüfte Steuerungstunnel steht, fragt die App die gespeicherten Statusadressen nacheinander ab. **Aktualisieren** wiederholt die Abfrage manuell. Tippe auf die Zusammenfassung neben dem Knopf, um je Adresse den Empfang, den letzten beobachteten Wert und dessen Zeit zu sehen.
+
+- **Antwort erhalten** bedeutet, dass die App während der Abfrage eine passende KNX-Leseantwort empfangen hat. Die Bestätigung des Gateways allein genügt dafür nicht.
+- **Buswert ohne Leseantwort** bedeutet, dass eine andere Meldung den Wert aktualisiert hat. KNX liefert keine eindeutige Anfragenummer für die Antwort. Die App prüft Gruppenadresse, Werteformat, ein Zeitfenster von 1,5 Sekunden und bei erkannten Reglern die bekannte Quelle für Sollwert und Verschiebung.
+- **Keine Rückmeldung** lässt den letzten bekannten Wert samt Empfangszeit stehen. Ein Fragezeichen kennzeichnet einen unbestätigten Lichtzustand. Beim Antippen eines freigegebenen Schalters mit unklarem Zustand wählst du ausdrücklich **Ein** oder **Aus**. Geräte ohne gesetztes Lesen-Flag können weiterhin von sich aus Werte senden.
+
+### Licht mit eigener Rückmeldeadresse
+
+1. Speichere unter **Lernen** die Schaltadresse und die separate Ein/Aus-Meldung des Aktors jeweils als **Licht schalten** mit unterscheidbaren Namen. Vergib für die Rückmeldung keine Schreibfreigabe. Prüfe die Zuordnung durch wiederholtes Schalten am Wandtaster.
+2. Tippe unter **Bedienen** auf den Raumnamen, ordne zuerst **Licht** zu und wähle anschließend **Licht-Rückmeldung**. Das funktioniert auch in beiden Fluren. Zur Auswahl stehen gelernte binäre Adressen ohne Freigabe. Bei gemeinsamer Adresse lässt du das zweite Feld frei.
+3. Verbinde dich oder tippe auf **Aktualisieren**. Die App fragt bei separater Rückmeldung nur die Statusadresse für dieses Licht ab und schaltet ausschließlich über die freigegebene Schaltadresse. Eine Befehlsbestätigung ersetzt die Rückmeldung nicht. Beim Wechsel oder Lösen der Schaltadresse löst sich auch die Rückmeldung im Raum. Beide gelernten Adressen bleiben erhalten.
+
+Die Abfrage verwendet ausschließlich gezielte `GroupValueRead`-Telegramme mit mindestens 200 ms Abstand. Sie berücksichtigt gespeicherte Zuordnungen für Licht, Ist- und Solltemperatur, gelernte Verschiebung, Heizstellwert, absolute Helligkeit und Position. Reine Fahr-, Stopp- und Schrittbefehle, unbekannte Formate und unzugeordnete Busfunde bleiben außen vor. Es gibt keinen Broadcast, keine automatische Wiederholung und keine Schreibfreigabe durch eine Leseantwort. Während des Abgleichs sind Bedienbefehle gesperrt. **Trennen** bricht ihn ab. Live-Bus und Lernmodi bleiben passiv.
+
 ## Empfangszeit der Isttemperatur ab 1.6.1
 
 Unter **Bedienen** steht hinter dem Istwert die lokale Empfangszeit, etwa **19,6°C (Stand 10:41)**. An einem anderen Kalendertag erscheint auch das Datum. Bei wenig Platz steht die Zeit unter dem Wert. Nach mehr als 30 Minuten ohne neuen Istwert wird sie orange. Das gilt auch bei getrennter Verbindung oder nach einem Neustart. Die Farbe zeigt das Alter des letzten Empfangs an. Sie belegt keine Störung des Reglers.
 
-Ein erneut empfangener identischer Istwert aktualisiert die Zeit. Änderungen am Sollwert oder Stellwert haben darauf keinen Einfluss. Die App fragt den Sensor dafür nicht aktiv ab. Sie hört über die Steuerverbindung oder eine laufende Lesesitzung mit. Ohne gültigen Istwert entfällt der Zeitstempel.
+Ein erneut empfangener identischer Istwert aktualisiert die Zeit. Änderungen am Sollwert oder Stellwert haben darauf keinen Einfluss. Neben dem Statusabruf beim Verbinden und Aktualisieren hört die App über die Steuerverbindung oder eine laufende Lesesitzung mit. Ohne gültigen Istwert entfällt der Zeitstempel.
 
 ## Raumregler erkennen und bedienen ab 1.6
 
@@ -47,7 +63,7 @@ Der Speicher umfasst die letzten 2.000 Telegramme und Marken zusammen. Verdräng
 1. Unter **Lernen** eine beobachtete Gruppenadresse zuordnen und speichern. Für die Kompaktliste sind die Funktionstypen **Licht schalten**, **Temperatur** (Istwert) und **Solltemperatur** (absoluter Sollwert) vorgesehen. Anschließend die Lesesitzung beenden.
 2. Unter **Bedienen** auf einen Raumnamen tippen und **Licht**, **Isttemperatur** oder **Solltemperatur** auswählen. Das Plus im Licht- oder Sollwertfeld öffnet die passende Auswahl direkt. Gleiche Raumnamen stehen oben. Auch anders benannte Zuordnungen lassen sich auswählen. Ein Tipp auf den Eintrag mit Name und Gruppenadresse stellt die Verknüpfung her. Bereits belegte Adressen sind gekennzeichnet.
 3. Unter **Freigeben** die Schreibadresse prüfen und separat bestätigen, falls sie noch gesperrt ist. Eine bereits vorhandene Freigabe gehört zur Adresse und gilt auch in der Kompaktliste. Isttemperaturen sind ausschließlich Messwerte.
-4. Über **Verbinden** den Tunnel öffnen. Ein Tipp auf den freigegebenen Lichtschalter sendet direkt. Mit **−** und **+** einen Sollwert in 0,5-Grad-Schritten von 16 bis 28 °C wählen und mit **Senden** bestätigen. Das Kreuz verwirft den Entwurf. Die Anzeige zeigt den letzten Buswert. Ein Stern markiert den zuletzt bestätigten Befehl, bis eine neue Beobachtung über diese Adresse eintrifft oder die Verbindung endet. Die tatsächliche Wirkung am Gerät kann abweichen.
+4. Über **Verbinden** den Tunnel öffnen. Bei aktuellem Zustand sendet ein Tipp auf den freigegebenen Lichtschalter direkt. Mit **−** und **+** einen Sollwert in 0,5-Grad-Schritten von 16 bis 28 °C wählen und mit **Senden** bestätigen. Das Kreuz verwirft den Entwurf. Die Anzeige zeigt den letzten Buswert. Ein Stern markiert den zuletzt bestätigten Befehl, bis eine neue Beobachtung über diese Adresse eintrifft oder die Verbindung endet. Die tatsächliche Wirkung am Gerät kann abweichen.
 
 **Ändern** verknüpft eine andere gelernte Adresse. **Lösen** entfernt nur den Platz in der Kompaktliste. Die gelernte Funktion und ihre Schreibfreigabe bleiben unter **Alle Funktionen** bestehen. Zum Sperren einer Adresse **Freigabe ändern → Freigabe widerrufen** wählen. Änderungen an der ursprünglichen Zuordnung unter **Lernen** lösen die betroffene Verknüpfung und widerrufen die Freigabe. Die Liste wird lokal je Gateway gespeichert. Alte Daten werden ohne automatische Raumbelegung übernommen.
 
@@ -56,7 +72,7 @@ Der Speicher umfasst die letzten 2.000 Telegramme und Marken zusammen. Verdräng
 1. Unter **Lernen** eine Gruppenadresse beobachten und mit Raum, Name und Funktion speichern. Befehlsadressen durch gezieltes Betätigen des Wandtasters prüfen. Eine Rückmeldung des Aktors kann ebenfalls wie ein Schreibtelegramm aussehen. Die App kann diese Rollen ohne Projektdatei nicht sicher unterscheiden.
 2. Die Lesesitzung beenden und **Bedienen** öffnen. Bereits gespeicherte Zuordnungen aus 1.2 bleiben erhalten und starten gesperrt. Die Raumfilter unter **⋮ → Alle Funktionen** zeigen zusammengehörige Bedienfelder. Für Fahrt, Stopp und Position denselben Raum und Namen mit jeweils einer eigenen Adresse verwenden.
 3. **Freigeben** öffnet die Prüfung von Adresse, Gateway und Datenpunkttyp. Nur geprüfte Befehlsadressen freigeben. Unbekannte Typen, widersprüchliche Datenlängen, Messwerte und Adressen ohne beobachtetes Schreibtelegramm bleiben gesperrt. Die Freigabe lässt sich widerrufen. Änderungen der Zuordnung, Entfernen oder Löschen der zugehörigen Beobachtung heben sie auf.
-4. Über **Verbinden** den lokalen Tunnel öffnen. Erst die Bedienknöpfe lösen echte Gruppenbefehle aus. Bei Schiebereglern und Sollwerten erst den Wert wählen, dann **Senden** drücken. Das Öffnen eines Raums, Freigeben oder Verbinden sendet keine Gruppenwerte.
+4. Über **Verbinden** den lokalen Tunnel öffnen. Erst die Bedienknöpfe lösen echte Gruppenbefehle aus. Bei Schiebereglern und Sollwerten erst den Wert wählen, dann **Senden** drücken. Beim Verbinden werden nur Leseanfragen gesendet. Das Öffnen eines Raums und Freigeben senden keine Gruppenwerte.
 
 | Funktion | Format und Bedienung |
 | --- | --- |

@@ -37,7 +37,7 @@ fun ControlScreen(
 ) {
     val gateway = state.gateway?.controlKey()
     var room by rememberSaveable(gateway) { mutableStateOf<String?>(null) }
-    var reviewing by remember(gateway) { mutableStateOf<Assignment?>(null) }
+    var reviewing by remember(gateway, state.sync.running) { mutableStateOf<Assignment?>(null) }
     val rooms = state.items.map { it.assignment.room }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
     val selected = room?.takeIf { it in rooms }
     // Never combine different addresses into a toggle, even when their labels match.
@@ -49,7 +49,8 @@ fun ControlScreen(
 
     Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         // Keep delivery errors in view even if the corresponding card has been scrolled off screen.
-        val feedback = state.busyAddress?.let { "Sende an $it … Warte auf Bestätigung." }
+        val feedback = if (state.sync.running) "Synchronisiere … ${state.sync.sent}/${state.sync.addresses.size}"
+            else state.busyAddress?.let { "Sende an $it … Warte auf Bestätigung." }
             ?: state.message?.takeIf { it.isNotBlank() }
             ?: state.status.takeIf { state.active }
         if (!feedback.isNullOrBlank()) {
@@ -103,7 +104,7 @@ fun ControlScreen(
     }
 
     val pending = reviewing
-    if (pending != null && !state.blocked && !state.loading) {
+    if (pending != null && !state.blocked && !state.loading && !state.sync.running) {
         val item = state.items.singleOrNull { it.assignment == pending }
         if (item != null) {
             ApprovalDialog(item, state.gateway?.ipAddress.orEmpty(), onDismiss = { reviewing = null }) { kind ->
@@ -176,7 +177,8 @@ private fun ControlCard(
     onReview: (Assignment) -> Unit
 ) {
     val header = group.first().assignment
-    val enabled = state.active && state.connected && !state.loading && !state.blocked && state.busyAddress == null
+    val editable = !state.loading && !state.blocked && state.busyAddress == null && !state.sync.running
+    val enabled = state.active && state.connected && editable
     val stop = group.singleOrNull { it.usableKind() == ControlKind.STOP }
     val movement = group.firstOrNull { it.usableKind() == ControlKind.MOVE || it.usableKind() == ControlKind.POSITION }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -187,16 +189,18 @@ private fun ControlCard(
                 key(item.assignment) {
                     if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     val assignment = item.assignment
-                    val kind = item.usableKind()
+                    val role = state.bindings.singleOrNull { it.address == assignment.address }?.slot
+                    val kind = item.usableKind().takeUnless { role == RoomSlot.FEEDBACK }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(assignment.type.label, style = MaterialTheme.typography.titleSmall)
+                            Text(if (role == RoomSlot.FEEDBACK) role.label else assignment.type.label,
+                                style = MaterialTheme.typography.titleSmall)
                             SmallPrint(assignment.address)
                         }
-                        if (item.approved != null || item.options.isNotEmpty()) {
+                        if (role != RoomSlot.FEEDBACK && (item.approved != null || item.options.isNotEmpty())) {
                             TextButton(
                                 onClick = { onReview(assignment) },
-                                enabled = !state.blocked && !state.loading && state.busyAddress == null,
+                                enabled = editable,
                                 modifier = Modifier.testTag("control.approve.${assignment.address}")
                             ) { Text(if (item.approved == null) "Freigeben" else "Freigabe ändern") }
                         }
@@ -240,7 +244,8 @@ private fun ControlCard(
                             SmallPrint("Stopp kann im Stillstand einen kurzen Schritt auslösen.")
                         }
                         ControlKind.POSITION, ControlKind.LEVEL, ControlKind.SETPOINT, ControlKind.OFFSET ->
-                            TargetEditor(item, requireNotNull(kind), enabled, state.connected, actions, inlineStop, movement == item)
+                            TargetEditor(item, requireNotNull(kind), enabled, state.connected && !state.sync.running,
+                                actions, inlineStop, movement == item)
                         null -> Unit
                     }
                 }

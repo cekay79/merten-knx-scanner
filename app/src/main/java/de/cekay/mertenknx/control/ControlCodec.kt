@@ -12,7 +12,7 @@ enum class ControlKind { SWITCH, DIM_REL, LEVEL, MOVE, STOP, POSITION, SETPOINT,
  */
 data class ControlCommand(val address: String, val kind: ControlKind, val value: Int)
 
-/** Only the listed group writes can be encoded. Assignment approval belongs to the caller. */
+/** Only targeted group reads and the listed writes. Assignment approval belongs to the caller. */
 object ControlCodec {
     private val addressPattern = Regex("""(0|[1-9][0-9]?)/([0-7])/(0|[1-9][0-9]{0,2})""")
 
@@ -33,6 +33,15 @@ object ControlCodec {
 
     fun isValid(command: ControlCommand): Boolean =
         validValue(command) && groupAddress(command.address) != null
+
+    /** GroupValueRead has a fixed two-byte APDU, with neither a value nor write bits. */
+    internal fun encodeRead(address: String): ByteArray? {
+        val group = groupAddress(address) ?: return null
+        return byteArrayOf(
+            0x11, 0x00, 0xBC.toByte(), 0xE0.toByte(), 0x00, 0x00,
+            (group ushr 8).toByte(), group.toByte(), 0x01, 0x00, 0x00
+        )
+    }
 
     /** cEMI L_Data.req for a KNXnet/IP tunnel. The interface supplies the source IA. */
     fun encode(command: ControlCommand): ByteArray {

@@ -57,7 +57,12 @@ class RoomControllerTest {
                     scope.launch { controller.state.collect() }
                     controller.setVisible(true)
                     controller.connect()
-                    val locked = controller.state.first { it.connected }.items.single()
+                    val initial = controller.state.first { it.connected && !it.sync.running && it.sync.sent == 1 }
+                    assertTrue(initial.sync.answered.isEmpty())
+                    assertEquals("06 10 04 20 00 15 04 05 00 00 11 00 BC E0 00 00 0A 03 01 00 00",
+                        KnxProtocolParser.toHexString(frames.single()))
+                    frames.clear()
+                    val locked = initial.items.single()
                     val kitchen = HomeRoom.KITCHEN
                     val light = RoomSlot.LIGHT
                     assertTrue(controller.bind(kitchen, light, locked, gateway.controlKey()))
@@ -75,7 +80,7 @@ class RoomControllerTest {
                     controller.sendBound(kitchen, light, unlocked, 0)
                     controller.state.first { it.message?.contains("bestätigt") == true }
                     assertEquals(1, frames.size)
-                    assertEquals("06 10 04 20 00 15 04 05 00 00 11 00 BC E0 00 00 0A 03 01 00 81",
+                    assertEquals("06 10 04 20 00 15 04 05 01 00 11 00 BC E0 00 00 0A 03 01 00 81",
                         KnxProtocolParser.toHexString(frames.single()))
                     // Do not display a physical state that the actuator never reported.
                     assertEquals(0, controller.state.value.items.single().current)
@@ -86,12 +91,15 @@ class RoomControllerTest {
                     controller.sendBound(kitchen, light, unlocked, 1)
                     controller.setVisible(true)
                     controller.connect()
-                    controller.state.first { it.connected }
+                    controller.state.first { it.connected && !it.sync.running && it.sync.sent == 1 }
+                    assertEquals("06 10 04 20 00 15 04 05 00 00 11 00 BC E0 00 00 0A 03 01 00 00",
+                        KnxProtocolParser.toHexString(frames.last()))
                     controller.approve(unlocked, null)
                     controller.send(unlocked, 0)
                     controller.state.first { it.items.single().approved == null }
                     controller.disconnect()
-                    assertEquals(1, frames.size)
+                    assertEquals(2, frames.size)
+                    assertEquals(1, frames.count { it.last().toInt() and 0xC0 == 0x80 })
                 }
             }
         } finally {

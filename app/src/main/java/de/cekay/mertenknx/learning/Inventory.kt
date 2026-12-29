@@ -8,6 +8,8 @@ import de.cekay.mertenknx.control.Permission
 import de.cekay.mertenknx.control.RoomBinding
 import de.cekay.mertenknx.control.RoomSlot
 import de.cekay.mertenknx.control.matches
+import de.cekay.mertenknx.control.supports
+import de.cekay.mertenknx.control.withoutOrphanFeedback
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -70,7 +72,7 @@ internal data class Inventory(
             val byAddress = groups.groupBy { it.address }.mapNotNull { it.value.singleOrNull() }
                 .associateBy { it.address }
             val unique = assigned.groupBy { it.address }.mapNotNull { it.value.singleOrNull() }
-            val bindings = decodeBindings(root, unique)
+            val bindings = decodeBindings(root, unique, permissions)
             val snapshot = LearningState(groups = byAddress.values.toList(), assignments = unique, bindings = bindings)
             val valid = unique.mapNotNull { item ->
                 if (item.type == FunctionType.OFFSET && snapshot.checkedBase(item) == null) return@mapNotNull null
@@ -82,9 +84,16 @@ internal data class Inventory(
             return Inventory(snapshot.groups, unique, valid, bindings)
         }
 
-        private fun decodeBindings(root: JSONObject, assignments: List<Assignment>): List<RoomBinding> {
+        private fun decodeBindings(
+            root: JSONObject, assignments: List<Assignment>, permissions: MutableMap<String, Permission>
+        ): List<RoomBinding> {
             val rows = root.optJSONArray("bindings") ?: return emptyList()
-            val maxSlots = HomeRoom.entries.sumOf { if (it.climate) RoomSlot.entries.size else 1 }
+            // Even a conflicting or orphaned status binding must not restore a persisted grant.
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                if (row.optString("slot") == RoomSlot.FEEDBACK.name) permissions.remove(row.optString("address"))
+            }
+            val maxSlots = HomeRoom.entries.sumOf { room -> RoomSlot.entries.count { room.supports(it) } }
             if (rows.length() > maxSlots) return emptyList()
             val layout = (0 until rows.length()).mapNotNull { index ->
                 val row = rows.optJSONObject(index) ?: return@mapNotNull null
@@ -101,7 +110,7 @@ internal data class Inventory(
             return layout.filter { binding ->
                 bySlot[binding.room to binding.slot] == 1 && byAddress[binding.address] == 1 &&
                     known[binding.address]?.let { binding.matches(it) } == true
-            }
+            }.withoutOrphanFeedback()
         }
     }
 }

@@ -78,7 +78,13 @@ class ThermostatControllerTest {
                     scope.launch { controller.state.collect() }
                     controller.setVisible(true)
                     controller.connect()
-                    val connected = controller.state.first { it.connected }
+                    val connected = controller.state.first { it.connected && !it.sync.running && it.sync.sent == 2 }
+                    assertEquals(listOf(target, offset), connected.sync.addresses)
+                    assertTrue(connected.sync.answered.isEmpty())
+                    assertEquals("06 10 04 20 00 15 04 05 00 00 11 00 BC E0 00 00 14 2A 01 00 00",
+                        KnxProtocolParser.toHexString(frames.receive()))
+                    assertEquals("06 10 04 20 00 15 04 05 01 00 11 00 BC E0 00 00 14 2B 01 00 00",
+                        KnxProtocolParser.toHexString(frames.receive()))
                     val locked = requireNotNull(connected.linked(room, RoomSlot.OFFSET))
                     val absolute = requireNotNull(connected.linked(room, RoomSlot.TARGET))
                     assertTrue(absolute.options.isEmpty())
@@ -94,7 +100,7 @@ class ThermostatControllerTest {
                     val ready = requireNotNull(approved.linked(room, RoomSlot.OFFSET))
                     controller.sendBound(room, RoomSlot.OFFSET, ready, -5)
                     controller.sendBound(room, RoomSlot.OFFSET, ready, -15) // Duplicate tap while busy.
-                    assertEquals("06 10 04 20 00 17 04 05 00 00 11 00 BC E0 00 00 14 2B 03 00 80 87 CE",
+                    assertEquals("06 10 04 20 00 17 04 05 02 00 11 00 BC E0 00 00 14 2B 03 00 80 87 CE",
                         KnxProtocolParser.toHexString(frames.receive()))
                     val waiting = controller.state.first { it.busyAddress == offset }
                     assertEquals(210, waiting.linked(room, RoomSlot.TARGET)?.current)
@@ -111,7 +117,7 @@ class ThermostatControllerTest {
                     // Confirm delivery again, but the thermostat never reports a new target.
                     val fresh = requireNotNull(confirmed.linked(room, RoomSlot.OFFSET))
                     controller.sendBound(room, RoomSlot.OFFSET, fresh, -10)
-                    assertEquals("06 10 04 20 00 17 04 05 01 00 11 00 BC E0 00 00 14 2B 03 00 80 87 9C",
+                    assertEquals("06 10 04 20 00 17 04 05 03 00 11 00 BC E0 00 00 14 2B 03 00 80 87 9C",
                         KnxProtocolParser.toHexString(frames.receive()))
                     val timeout = controller.state.first {
                         it.busyAddress == null && it.message.orEmpty().contains("Keine Sollwertmeldung")
@@ -138,6 +144,20 @@ class ThermostatControllerTest {
                     }
                     assertEquals(205, noTarget.linked(room, RoomSlot.TARGET)?.current)
                     assertNull(noTarget.linked(room, RoomSlot.OFFSET)?.base)
+                    // Restore a coherent pair, then return a seemingly valid response from
+                    // a different controller. Never replace the good value or reuse the grant.
+                    reports.send(report("2A 03 00 80 0C 1A"))
+                    val restored = controller.state.first { it.linked(room, RoomSlot.OFFSET)?.base == 220 }
+                    val prior = requireNotNull(restored.linked(room, RoomSlot.OFFSET))
+                    assertEquals(ControlKind.OFFSET, prior.approved)
+                    val wrong = report("2A 03 00 40 0C 33") as BusMonitorEvent.TelegramReceived
+                    reports.send(BusMonitorEvent.TelegramReceived(wrong.telegram.copy(sourceAddress = "1.2.26")))
+                    val revoked = controller.state.first { it.message.orEmpty().contains("widerrufen") }
+                    assertNull(revoked.linked(room, RoomSlot.OFFSET)?.approved)
+                    assertEquals(210, revoked.linked(room, RoomSlot.TARGET)?.current)
+                    assertFalse(target in revoked.sync.fresh)
+                    controller.sendBound(room, RoomSlot.OFFSET, prior, -5)
+                    assertNull(controller.state.value.busyAddress)
                     controller.disconnect()
                     assertTrue(frames.tryReceive().isFailure)
                 }
