@@ -1,10 +1,10 @@
 {
-  "versionCode": 11,
-  "versionName": "1.8.1",
-  "title": "Build #11 (v1.8.1)",
-  "notes": "Die App heißt jetzt Gerstmayr Residence Controller. Das Update übernimmt deine Raumzuordnungen und Einstellungen. Das App-Symbol bleibt gleich.",
+  "versionCode": 12,
+  "versionName": "1.8.2",
+  "title": "Build #12 (v1.8.2)",
+  "notes": "Unter Zuhause → Zahnrad → Reglerzuordnung siehst du, welcher Regler für Wohnzimmer und Küche ausgewählt ist und welche Adressen ungenutzt bleiben. Ein Warnsymbol weist auf Konflikte hin. Zuordnungen und Schreibfreigaben bleiben unverändert.",
   "apkFileName": "merten-knx-scanner.apk",
   "apkSizeBytes": 2835541,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=11",
-  "publishedAt": "2026-12-29T12:09:06Z"
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=12",
+  "publishedAt": "2026-12-29T21:34:12Z"
 }
