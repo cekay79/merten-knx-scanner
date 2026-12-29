@@ -1,1 +1,1 @@
-Unter Zuhause → Zahnrad → Reglerzuordnung siehst du, welcher Regler für Wohnzimmer und Küche ausgewählt ist und welche Adressen ungenutzt bleiben. Ein Warnsymbol weist auf Konflikte hin. Zuordnungen und Schreibfreigaben bleiben unverändert.
+Widerspricht die Leseantwort dem letzten Lichtbefehl, siehst du „Ein?“ oder „Aus?“. Tippe auf das Licht für beide Werte und den Absender. Du kannst Ein oder Aus ausdrücklich wählen. Separate Licht-Rückmeldungen bleiben maßgeblich.

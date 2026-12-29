@@ -68,6 +68,14 @@ private val sun = Color(0xFFFFC75C)
 private val ink = Color(0xFF49330B)
 private fun degrees(value: Int) = String.format(Locale.GERMANY, "%.1f°", value / 10.0)
 
+private fun ControlItem.switchConflictText(): String? {
+    val sent = conflictingSwitch ?: return null
+    val reply = if (current == 1) "Ein" else "Aus"
+    val source = lightSource?.let { " von $it" }.orEmpty()
+    return "Schaltbefehl ${if (sent == 1) "Ein" else "Aus"} · Leseantwort $reply$source. " +
+        "Prüfe die Licht-Rückmeldung in der Raumzuordnung."
+}
+
 @Composable
 internal fun RoomDashboard(
     modifier: Modifier,
@@ -178,7 +186,12 @@ internal fun RoomDashboard(
                     }
                 }
                 val explanation = if (state.lastCommands.isEmpty()) "Letzte Buswerte" else "Letzte Buswerte · * letzter bestätigter Befehl"
-                if (HomeRoom.entries.any { state.lightReading(it).stale }) {
+                if (HomeRoom.entries.any { state.lightReading(it).conflict }) {
+                    Text("Ein? / Aus? · Schaltbefehl und Leseantwort widersprechen sich. Tippe auf das Licht für Details.",
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+                }
+                if (HomeRoom.entries.any { state.lightReading(it).let { r -> r.stale && !r.conflict } }) {
                     Text("Ein? / Aus? · Letzter bekannter Zustand ohne neue Rückmeldung",
                         modifier = Modifier.padding(horizontal = 4.dp),
                         color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
@@ -214,9 +227,13 @@ internal fun RoomDashboard(
                 text = {
                     val reading = state.lightReading(room)
                     val last = when (reading.value) { 1 -> "Ein"; 0 -> "Aus"; else -> null }
-                    val note = if (reading.stale && last != null)
-                        listOfNotNull("Zuletzt $last", reading.seen).joinToString(" · ") + ". " else ""
-                    Text("${note}Zustand unklar. Prüfe das Licht vor einem weiteren Befehl.")
+                    val note = when {
+                        reading.conflict -> "${item.assignment.address} · ${item.switchConflictText()} "
+                        reading.stale && last != null -> listOfNotNull("Zuletzt $last", reading.seen).joinToString(" · ") + ". "
+                        else -> ""
+                    }
+                    Text("${note}Zustand unklar. Prüfe das Licht vor einem weiteren Befehl.",
+                        Modifier.verticalScroll(rememberScrollState()))
                 },
                 confirmButton = {
                     listOf("Aus", "Ein").forEachIndexed { value, label ->
@@ -237,6 +254,8 @@ private fun StatusBar(state: ControlState, enabled: Boolean, refresh: () -> Unit
     val answers = sync.addresses.count { it in sync.answered && it in sync.fresh }
     val additional = sync.addresses.count { it in sync.fresh && it !in sync.answered }
     val missing = total - answers - additional
+    val conflicts = state.items.filter { it.conflictingSwitch != null &&
+        it.assignment.address !in state.lastCommands }.map { it.assignment.address }.toSet()
     var showReport by remember(state.gateway?.id, sync.addresses) { mutableStateOf(false) }
     val label = when {
         sync.running -> "Synchronisiere … ${sync.sent}/$total"
@@ -244,7 +263,8 @@ private fun StatusBar(state: ControlState, enabled: Boolean, refresh: () -> Unit
         else -> listOfNotNull(
             if (answers == 1) "1 Antwort" else "$answers Antworten",
             if (additional > 0) "$additional vom Bus" else null,
-            if (missing > 0) "$missing offen" else null
+            if (missing > 0) "$missing offen" else null,
+            when (conflicts.size) { 0 -> null; 1 -> "1 Konflikt"; else -> "${conflicts.size} Konflikte" }
         ).joinToString(" · ")
     }
     val colors = MaterialTheme.colorScheme
@@ -254,7 +274,7 @@ private fun StatusBar(state: ControlState, enabled: Boolean, refresh: () -> Unit
             .clickable(enabled = total > 0, role = Role.Button, onClickLabel = "Status je Adresse") { showReport = true }
             .heightIn(min = 48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f, fill = false),
-                color = if (!sync.running && missing > 0) colors.tertiary else colors.onSurfaceVariant,
+                color = if (!sync.running && (missing > 0 || conflicts.isNotEmpty())) colors.tertiary else colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium)
             if (total > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, modifier = Modifier.size(18.dp))
         }
@@ -294,6 +314,13 @@ private fun StatusBar(state: ControlState, enabled: Boolean, refresh: () -> Unit
                                 color = if (address in sync.fresh) colors.primary else colors.tertiary)
                             Text(listOfNotNull(item?.value ?: "Kein Wert", item?.seen).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall)
+                            if (address in conflicts) {
+                                item?.switchConflictText()?.let {
+                                    Text(it, color = colors.tertiary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            } else if (item?.lightSource != null) {
+                                Text("Quelle · ${item.lightSource}", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -483,6 +510,7 @@ private fun LightSwitch(
     val lit = last == 1 && !reading.stale
     val approved = light?.approved == ControlKind.SWITCH && ControlKind.SWITCH in light.options
     val source = when {
+        reading.conflict -> "Schaltbefehl und Leseantwort widersprechen sich"
         reading.stale -> listOfNotNull("veraltet", reading.seen).joinToString(", ")
         reading.commanded -> "letzter Befehl"
         reading.separate -> "Rückmeldung"

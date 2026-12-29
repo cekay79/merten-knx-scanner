@@ -7,6 +7,7 @@ import de.cekay.mertenknx.knx.KnxBusTelegram
 import de.cekay.mertenknx.knx.KnxControlLink
 import de.cekay.mertenknx.knx.KnxControlResult
 import de.cekay.mertenknx.learning.BusController
+import de.cekay.mertenknx.learning.FunctionType
 import de.cekay.mertenknx.learning.LearningState
 import de.cekay.mertenknx.learning.halfDegrees
 import kotlinx.coroutines.flow.first
@@ -47,6 +48,9 @@ internal class RoomController(
     private var receiver: Job? = null
     private var synchronizer: Job? = null
     private var round: ReadRound? = null
+    // Comparison only, never queued or replayed. Keep the last switch across read
+    // rounds, including a GroupWrite echo that replaces the command marker.
+    private val lightWrites = mutableMapOf<String, Int>()
     private var expiresAt = 0L
     private val connection = MutableStateFlow(Connection())
     private var current: Connection
@@ -148,6 +152,7 @@ internal class RoomController(
         val address = telegram.destinationAddress
         val scan = round
         if (telegram.apciType == "GroupResponse" && scan?.target(address)?.accepts(telegram) == false) {
+            lightWrites.remove(address)
             val revoked = bus.session.rejectResponse(address)
             current = current.copy(
                 commands = current.commands - address,
@@ -159,9 +164,15 @@ internal class RoomController(
             return
         }
         val before = bus.state.value
-        bus.session.observeMapped(telegram)
+        val target = scan?.target(address)
+        val switch = target?.type == FunctionType.LIGHT && target.accepts(telegram) &&
+            before.bindings.none { it.slot == RoomSlot.FEEDBACK && it.address == address }
+        bus.session.observeMapped(telegram, if (switch) lightWrites[address] else null)
         val after = bus.state.value
         if (before.groups === after.groups) return
+        if (telegram.apciType == "GroupWrite") {
+            if (switch) lightWrites[address] = telegram.payload.single() else lightWrites.remove(address)
+        }
         current = current.copy(
             commands = current.commands - address,
             sync = scan?.received(current.sync, telegram, SystemClock.elapsedRealtime()) ?: current.sync
@@ -220,6 +231,7 @@ internal class RoomController(
     private fun close(reason: String) {
         val old = link
         link = null
+        lightWrites.clear()
         stopSync()
         old?.close()
         receiver?.cancel()
@@ -240,6 +252,7 @@ internal class RoomController(
             else -> "${item.assignment.address} freigegeben. Es wurde kein Befehl gesendet."
         }
         bus.flush()
+        lightWrites.remove(item.assignment.address)
         current = current.copy(feedback = message, commands = current.commands - item.assignment.address)
     }
 
@@ -254,6 +267,7 @@ internal class RoomController(
             val addresses = next.initial.addresses
             val previous = current.sync
             val keep = previous.addresses.intersect(addresses.toSet())
+            lightWrites.keys.retainAll(keep)
             current = current.copy(sync = StatusSync(addresses, sent = keep.size,
                 answered = previous.answered.intersect(keep), fresh = previous.fresh.intersect(keep)),
                 commands = current.commands.filterKeys { it in keep })
@@ -307,8 +321,19 @@ internal class RoomController(
                 // Some tunnels never echo our own writes as bus observations. Preserve only a
                 // separately labelled command baseline. A real indication always takes priority.
                 var commands = current.commands
+                val latest = bus.state.value.groups.firstOrNull { it.address == command.address }
+                if (status == null && command.kind == ControlKind.SWITCH && observed != null &&
+                    latest != null && latest.writes == observed.writes) {
+                    if (result == KnxControlResult.CONFIRMED) {
+                        lightWrites[command.address] = command.value
+                        // Never create a conflict from a pre-tap reading. A new
+                        // explicit switch can also supersede an earlier conflict.
+                        if (latest.count > observed.count || latest.conflictingSwitch != null)
+                            bus.session.compareLightReply(latest, command.value)
+                    } else if (result == KnxControlResult.UNKNOWN) lightWrites.remove(command.address)
+                }
                 if (status == null && command.kind in listOf(ControlKind.SWITCH, ControlKind.SETPOINT) &&
-                    observed === bus.state.value.groups.firstOrNull { it.address == command.address }) {
+                    observed === latest) {
                     commands = when (result) {
                         KnxControlResult.CONFIRMED -> commands + (command.address to command.value)
                         KnxControlResult.UNKNOWN -> commands + (command.address to null)

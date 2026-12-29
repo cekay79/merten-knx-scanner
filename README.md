@@ -43,6 +43,12 @@ Unter **Zuhause → Zahnrad → Reglerzuordnung** siehst du die ausgewählten R�
 - **Buswert ohne Leseantwort** bedeutet, dass eine andere Meldung den Wert aktualisiert hat. KNX liefert keine eindeutige Anfragenummer für die Antwort. Die App prüft Gruppenadresse, Werteformat, ein Zeitfenster von 1,5 Sekunden und bei erkannten Reglern die bekannte Quelle für Sollwert und Verschiebung.
 - **Keine Rückmeldung** lässt den letzten bekannten Wert samt Empfangszeit stehen. Ein Fragezeichen kennzeichnet einen unbestätigten Lichtzustand. Beim Antippen eines freigegebenen Schalters mit unklarem Zustand wählst du ausdrücklich **Ein** oder **Aus**. Geräte ohne gesetztes Lesen-Flag können weiterhin von sich aus Werte senden.
 
+### Widersprüchliche Lichtwerte ab 1.8.3
+
+Wenn auf der Schaltadresse nach **Ein** eine Leseantwort **Aus** eintrifft, zeigt die Übersicht **Ein?**. Im umgekehrten Fall steht dort **Aus?**. Eine solche Leuchte zählt nicht als sicher eingeschaltet. Tippe auf den Schalter oder die Zusammenfassung neben **Aktualisieren**, um den Schaltbefehl, die Leseantwort und die physikalische Adresse des antwortenden Geräts zu vergleichen. Bei unklarem Zustand wählst du ausdrücklich **Ein** oder **Aus**.
+
+Der Konflikt bleibt bei wiederholter gleicher Antwort auch nach erneutem Verbinden sichtbar. Eine passende Antwort oder ein neues Schalttelegramm löst ihn auf. Die App speichert den Hinweis lokal beim letzten Buswert und sendet dadurch keinen Befehl. Mit einer eigenen **Licht-Rückmeldung** bestimmt diese Adresse den angezeigten Zustand.
+
 ### Licht mit eigener Rückmeldeadresse
 
 1. Speichere unter **Lernen** die Schaltadresse und die separate Ein/Aus-Meldung des Aktors jeweils als **Licht schalten** mit unterscheidbaren Namen. Vergib für die Rückmeldung keine Schreibfreigabe. Prüfe die Zuordnung durch wiederholtes Schalten am Wandtaster.

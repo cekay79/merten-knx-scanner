@@ -21,7 +21,8 @@ internal data class LightReading(
     val commanded: Boolean = false,
     val stale: Boolean = false,
     val seen: String? = null,
-    val separate: Boolean = false
+    val separate: Boolean = false,
+    val conflict: Boolean = false
 )
 
 internal fun List<RoomBinding>.feedbackFor(command: String): String? {
@@ -36,6 +37,11 @@ internal fun ControlState.lightReading(room: HomeRoom): LightReading {
     val item = if (separate) linked(room, RoomSlot.FEEDBACK) ?: return LightReading(separate = true) else light
     val address = item.assignment.address
     val commanded = !separate && address in lastCommands
+    // Keep an inconsistent reply inspectable, but never offer an automatic
+    // toggle or count it as a known state. A newer command has its own marker.
+    if (!separate && !commanded && item.conflictingSwitch != null) {
+        return LightReading(value = item.conflictingSwitch, stale = true, conflict = true)
+    }
     val value = when {
         commanded -> lastCommands[address]
         item.binary || ControlKind.SWITCH in item.options -> item.current

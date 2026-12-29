@@ -64,7 +64,10 @@ data class GroupStats(
     val mixedEncoding: Boolean = false,
     // Optional command corroborated by a new absolute report from the learned controller.
     // The raw bytes, count and time remain solely those of the actual telegram.
-    val confirmedShift: Int? = null
+    val confirmedShift: Int? = null,
+    // Diagnostic only. The payload, source, timestamp and counters still describe
+    // the actual reply. Never restore this as a command or a write observation.
+    val conflictingSwitch: Int? = null
 ) {
     // Limit temperature suggestions to a plausible building range. Other 2-byte
     // values, including the DPT 9 invalid value 0x7FFF, remain available as raw data.
@@ -107,6 +110,7 @@ data class GroupStats(
         .put("maxInline", maxInline)
         .put("mixedEncoding", mixedEncoding)
         .apply { confirmedShift?.let { put("confirmedShift", it) } }
+        .apply { conflictingSwitch?.let { put("conflictingSwitch", it) } }
 
     companion object {
         fun fromJson(json: JSONObject): GroupStats? = runCatching {
@@ -127,7 +131,10 @@ data class GroupStats(
                 lastSeenMs = json.getLong("lastSeenMs"),
                 maxInline = json.optInt("maxInline", if (inline) bytes.first() else 0),
                 mixedEncoding = json.optBoolean("mixedEncoding", false),
-                confirmedShift = json.optInt("confirmedShift", Int.MIN_VALUE).takeIf { it in -30..30 && it % 5 == 0 }
+                confirmedShift = json.optInt("confirmedShift", Int.MIN_VALUE).takeIf { it in -30..30 && it % 5 == 0 },
+                conflictingSwitch = json.optInt("conflictingSwitch", -1).takeIf {
+                    inline && bytes.single() in 0..1 && it in 0..1 && it != bytes.single()
+                }
             ).also {
                 require(validGroup(it.address) && it.count > 0 && it.writes in 0..it.count)
                 require(it.changes in 0 until it.count && it.lastSeenMs >= 0)
@@ -142,7 +149,10 @@ object LearningEngine {
     const val MAX_GROUPS = 512
     const val MAX_CANDIDATES = 12
 
-    fun observe(stats: List<GroupStats>, telegram: KnxBusTelegram): List<GroupStats> {
+    fun observe(stats: List<GroupStats>, telegram: KnxBusTelegram): List<GroupStats> =
+        observe(stats, telegram, null)
+
+    internal fun observe(stats: List<GroupStats>, telegram: KnxBusTelegram, lightWrite: Int?): List<GroupStats> {
         val write = telegram.apciType == "GroupWrite"
         val address = telegram.destinationAddress
         if (!telegram.isGroupAddress || (!write && telegram.apciType != "GroupResponse") ||
@@ -165,7 +175,13 @@ object LearningEngine {
             inlineValue = telegram.inlineValue,
             maxInline = maxOf(previous?.maxInline ?: 0, if (telegram.inlineValue) telegram.payload.first() else 0),
             mixedEncoding = mixed,
-            confirmedShift = previous?.confirmedShift?.takeIf { !changed && previous.lastSource == telegram.sourceAddress }
+            confirmedShift = previous?.confirmedShift?.takeIf { !changed && previous.lastSource == telegram.sourceAddress },
+            // Repeating the same contradictory reply (even after reconnect) is
+            // not independent evidence. A new write or a matching reply clears it.
+            conflictingSwitch = (lightWrite ?: previous?.conflictingSwitch)?.takeIf {
+                !write && !mixed && telegram.inlineValue && telegram.payload.single() in 0..1 &&
+                    it in 0..1 && it != telegram.payload.single()
+            }
         )
         return buildList(minOf(stats.size + 1, MAX_GROUPS)) {
             add(current)
