@@ -1,10 +1,10 @@
 {
-  "versionCode": 8,
-  "versionName": "1.6.1",
-  "title": "Build #8 (v1.6.1)",
-  "notes": "Die Isttemperatur zeigt jetzt die letzte Empfangszeit. Bei älteren Werten erscheint zusätzlich das Datum. Nach mehr als 30 Minuten ohne neuen Istwert wird die Zeit orange. Auch eine unveränderte Temperatur aktualisiert die Uhrzeit bei jedem Empfang.",
+  "versionCode": 9,
+  "versionName": "1.7.0",
+  "title": "Build #9 (v1.7.0)",
+  "notes": "Beim Verbinden fragt die App gespeicherte Statusadressen ab. Mit „Aktualisieren“ kannst du die Abfrage wiederholen. Tippe auf das Ergebnis für Details. Für Lichter mit eigener Statusadresse unter dem Raumnamen „Licht-Rückmeldung“ zuordnen. Ein Fragezeichen markiert unbestätigte Lichtzustände.",
   "apkFileName": "merten-knx-scanner.apk",
-  "apkSizeBytes": 2819053,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=8",
-  "publishedAt": "2026-12-29T10:36:23Z"
+  "apkSizeBytes": 2835437,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=9",
+  "publishedAt": "2026-12-29T11:04:52Z"
 }
