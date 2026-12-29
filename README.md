@@ -10,6 +10,12 @@ Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine loka
 4. Eine bekannte private Geräteadresse kann unter **+ KNX-IP** zusätzlich geprüft werden. **Heimrouter** bezeichnet den Router des Heimnetzes. Die App richtet keine Routen ein und ändert keine Adressen.
 5. Mit **Tunnel-Test** lässt sich die direkte Erreichbarkeit gesondert prüfen. Bei fehlendem Rückweg die Netzkonfiguration prüfen lassen. Eine Antwort über die Gruppe allein beweist keine nutzbare Tunnelverbindung.
 
+## Empfangszeit der Isttemperatur ab 1.6.1
+
+Unter **Bedienen** steht hinter dem Istwert die lokale Empfangszeit, etwa **19,6°C (Stand 10:41)**. An einem anderen Kalendertag erscheint auch das Datum. Bei wenig Platz steht die Zeit unter dem Wert. Nach mehr als 30 Minuten ohne neuen Istwert wird sie orange. Das gilt auch bei getrennter Verbindung oder nach einem Neustart. Die Farbe zeigt das Alter des letzten Empfangs an. Sie belegt keine Störung des Reglers.
+
+Ein erneut empfangener identischer Istwert aktualisiert die Zeit. Änderungen am Sollwert oder Stellwert haben darauf keinen Einfluss. Die App fragt den Sensor dafür nicht aktiv ab. Sie hört über die Steuerverbindung oder eine laufende Lesesitzung mit. Ohne gültigen Istwert entfällt der Zeitstempel.
+
 ## Raumregler erkennen und bedienen ab 1.6
 
 1. **Lernen → 24 h mithören** starten. Eine kurze Sitzung genügt. Die Erkennung läuft auch im Live-Bus und beim geführten Lernen. Zum Test pro Raum nur einen Wandregler betätigen. Ausgangswert notieren, drei verschiedene Sollwerte in 0,5-Grad-Schritten einstellen und zwischen den Schritten etwa eine Sekunde warten. Anschließend den Ausgangswert wiederherstellen.

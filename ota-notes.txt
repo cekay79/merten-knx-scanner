@@ -1,1 +1,1 @@
-Lernen → 24 h mithören. Am Regler drei verschiedene Sollwerte einstellen, dann zurückstellen und Sitzung beenden. Unter „Raum zuordnen“ die erkannten Adressen prüfen. Die Kompaktliste unterstützt die Sollwertverschiebung mit separater Freigabe und Rückmeldung.
+Die Isttemperatur zeigt jetzt die letzte Empfangszeit. Bei älteren Werten erscheint zusätzlich das Datum. Nach mehr als 30 Minuten ohne neuen Istwert wird die Zeit orange. Auch eine unveränderte Temperatur aktualisiert die Uhrzeit bei jedem Empfang.

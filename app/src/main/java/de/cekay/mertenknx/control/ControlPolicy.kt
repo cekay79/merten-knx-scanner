@@ -35,7 +35,8 @@ data class ControlItem(
     val hint: String?,
     val current: Int?,
     val gatewayKey: String,
-    val base: Int? = null
+    val base: Int? = null,
+    val temperatureReceivedAtMs: Long? = null
 )
 
 data class ControlState(
@@ -177,7 +178,10 @@ internal object ControlPolicy {
                 else -> stats?.valueLabel
             }
             ControlItem(item, listOfNotNull(kind), approved, value,
-                (verified ?: stats)?.let { time.format(Date(it.lastSeenMs)) }, hint, current, key, base)
+                (verified ?: stats)?.let { time.format(Date(it.lastSeenMs)) }, hint, current, key, base,
+                temperatureReceivedAtMs = stats?.lastSeenMs?.takeIf {
+                    item.type == FunctionType.TEMPERATURE && current != null && it > 0L
+                })
         }
     }
 

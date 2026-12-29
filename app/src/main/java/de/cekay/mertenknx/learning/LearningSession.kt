@@ -171,7 +171,8 @@ internal class LearningSession {
         detector.accept(tg, now)
         val collecting = data.mode == SessionMode.PASSIVE || captureUntil != 0L
         if (collecting || data.assignments.any {
-                it.profile != null && (tg.destinationAddress == it.address || tg.destinationAddress == it.profile.target)
+                (it.type == FunctionType.TEMPERATURE && tg.destinationAddress == it.address) ||
+                    (it.profile != null && (tg.destinationAddress == it.address || tg.destinationAddress == it.profile.target))
             }) observe(tg)
         // Retain session-local evidence even in Live mode, without persisting unrelated traffic.
         if (data.mode != SessionMode.PASSIVE) observed = LearningEngine.observe(observed, tg)
