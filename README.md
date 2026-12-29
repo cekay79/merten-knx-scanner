@@ -17,7 +17,15 @@ Die Übersicht zeigt die Bereiche in dieser Reihenfolge, auf breiten Displays ze
 5. Bad
 6. Arbeitszimmer
 
-Tippe bei **Wohnzimmer & Küche** auf den gemeinsamen Titel für den Bereich mit dem Istwert und auf den jeweiligen Raumnamen beim Licht für die Einzelzuordnung. Die App verwendet bevorzugt die vorhandene Wohnzimmer-Zuordnung für den Istwert und den Regler. Fehlt eine davon, nutzt sie die entsprechende Küchenzuordnung. Sollwert und Verschiebung gehören immer zum selben Regler. Sind beide Räume eingerichtet, bleiben die weiteren Zuordnungen über den jeweiligen Raumnamen erreichbar. Die Anzeige ändert weder gespeicherte Adressen noch Schreibfreigaben.
+Tippe bei **Wohnzimmer & Küche** auf den gemeinsamen Titel für den Bereich mit dem Istwert und auf den jeweiligen Raumnamen beim Licht für die Einzelzuordnung.
+
+### Reglerzuordnung prüfen
+
+Unter **Zuhause → Zahnrad → Reglerzuordnung** siehst du die ausgewählten Räume und Gruppenadressen für Solltemperatur, Verschiebung, Isttemperatur und Heizstellwert. Ein Warnsymbol weist auf konkurrierende Reglerzuordnungen oder eine Verschiebung ohne Sollwert hin. Der Dialog verwendet den vorhandenen Datenstand. Er fragt den Bus nicht ab und ändert weder die Verbindung noch Zuordnungen oder Schreibfreigaben.
+
+- Schon ein Sollwert oder eine Verschiebung im Wohnzimmer gibt dem Wohnzimmer Vorrang. Erst wenn dort beides fehlt, kommt der Küchenregler zum Zug. Die weiteren Adressen bleiben gespeichert und sind als **Nicht verwendet** gekennzeichnet.
+- Eine Verschiebung ohne Sollwert im selben Raum bleibt gesperrt, auch wenn in der Küche ein vollständiges Paar vorliegt. Ein absoluter Sollwert kann dagegen allein verwendet werden. Die Auswahl sagt nichts über eine Schreibfreigabe aus.
+- Beim Istwert hat das Wohnzimmer Vorrang, beim Heizstellwert der Raum des ausgewählten Reglers. Fehlt die jeweilige Zuordnung, kann der andere Raum den Anzeigewert liefern. Die Lichtschalter bleiben getrennt.
 
 ## InSideControl nach einem Routerwechsel finden
 
