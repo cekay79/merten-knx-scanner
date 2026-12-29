@@ -177,11 +177,11 @@ internal object ControlPolicy {
                 }
                 else -> stats?.valueLabel
             }
+            val isActual = item.type == FunctionType.TEMPERATURE
+            val seenAtMs = (verified ?: stats)?.lastSeenMs?.takeIf { it > 0L && (!isActual || current != null) }
             ControlItem(item, listOfNotNull(kind), approved, value,
-                (verified ?: stats)?.let { time.format(Date(it.lastSeenMs)) }, hint, current, key, base,
-                temperatureReceivedAtMs = stats?.lastSeenMs?.takeIf {
-                    item.type == FunctionType.TEMPERATURE && current != null && it > 0L
-                })
+                seenAtMs?.let { time.format(Date(it)) }, hint, current, key, base,
+                temperatureReceivedAtMs = if (isActual) seenAtMs else null)
         }
     }
 

@@ -120,6 +120,7 @@ class ThermostatIntegrationTest {
         assertTrue(requireNotNull(control.item(sensor).temperatureReceivedAtMs) > 1L)
         control.observeMapped(frame(sensor, 0x7F, 0xFF))
         assertNull(control.item(sensor).temperatureReceivedAtMs)
+        assertNull(control.item(sensor).seen)
         control.clearObservations()
         assertNull(control.item(sensor).temperatureReceivedAtMs)
     }
