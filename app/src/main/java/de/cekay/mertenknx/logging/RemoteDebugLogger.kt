@@ -92,7 +92,7 @@ object RemoteDebugLogger {
         log(
             level = LogLevel.INFO,
             tag = "Startup",
-            message = "Merten KNX Scanner gestartet: Build #${BuildConfig.VERSION_CODE} (v${BuildConfig.VERSION_NAME}) auf ${deviceModelString()} (API ${Build.VERSION.SDK_INT})"
+            message = "App gestartet · Build #${BuildConfig.VERSION_CODE} (v${BuildConfig.VERSION_NAME}) auf ${deviceModelString()} (API ${Build.VERSION.SDK_INT})"
         )
 
         FirebaseAuth.getInstance().addAuthStateListener { auth ->
@@ -296,11 +296,11 @@ object RemoteDebugLogger {
         }
     }
 
-    fun formatLogsForClipboard(): String {
+    fun formatLogsForClipboard(appName: String): String {
         val items = _logs.value
         if (items.isEmpty()) return "Keine Logs vorhanden."
         return buildString {
-            appendLine("=== Merten KNX Scanner Debug Logs (${deviceModelString()}, Build #${BuildConfig.VERSION_CODE} v${BuildConfig.VERSION_NAME}) ===")
+            appendLine("=== $appName · Debug Logs (${deviceModelString()}, Build #${BuildConfig.VERSION_CODE} v${BuildConfig.VERSION_NAME}) ===")
             for (item in items) {
                 val cloudMark = if (item.syncedToCloud) " [CLOUD]" else ""
                 appendLine("[${item.timestampLabel}] ${item.level}/[${item.tag}]$cloudMark: ${item.message}")

@@ -1,1 +1,1 @@
-Die App startet in der weißen Bedienübersicht. Wohnzimmer und Küche teilen sich die Temperaturregelung. Beide Lichtschalter und die beiden Flurlichter bleiben getrennt. Das Zahnrad oben rechts öffnet die Expertenfunktionen mit Anlagen, Live-Bus, Lernen und OTA & Cloud.
+Die App heißt jetzt Gerstmayr Residence Controller. Das Update übernimmt deine Raumzuordnungen und Einstellungen. Das App-Symbol bleibt gleich.

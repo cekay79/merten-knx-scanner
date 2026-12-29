@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -92,6 +93,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.cekay.mertenknx.BuildConfig
+import de.cekay.mertenknx.R
 import de.cekay.mertenknx.auth.GoogleAuthHelper
 import de.cekay.mertenknx.knx.DiscoveredKnxDevice
 import de.cekay.mertenknx.knx.KnxBusTelegram
@@ -156,6 +158,7 @@ fun MertenKnxScreen(
     activity: Activity,
     vm: KnxScannerViewModel = viewModel()
 ) {
+    val appName = stringResource(R.string.app_name)
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val logs by RemoteDebugLogger.logs.collectAsStateWithLifecycle()
     val currentUser by RemoteDebugLogger.currentUser.collectAsStateWithLifecycle()
@@ -219,9 +222,9 @@ fun MertenKnxScreen(
                     } else vm.startBusMonitor(device)
                 },
                 onCopyReport = { device ->
-                    val report = KnxInventoryRepository.formatExportReport(device, uiState.lanSnapshot)
+                    val report = KnxInventoryRepository.formatExportReport(device, uiState.lanSnapshot, appName)
                     copyToClipboard(
-                        "Merten KNX Bericht",
+                        "$appName · KNX-Anlagenbericht",
                         report,
                         "KNX-Bericht & Home-Assistant YAML kopiert!"
                     )
@@ -310,8 +313,8 @@ fun MertenKnxScreen(
                 onExportLogs = { vm.exports.showDiagnostics(logs) },
                 onCopyLogs = {
                     copyToClipboard(
-                        "Merten KNX Logs",
-                        RemoteDebugLogger.formatLogsForClipboard(),
+                        "$appName · Protokoll",
+                        RemoteDebugLogger.formatLogsForClipboard(appName),
                         "Debug-Logs in Zwischenablage kopiert"
                     )
                 },
@@ -1174,7 +1177,7 @@ private fun OtaAndCloudTabContent(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "1-Tap In-App OTA Updater",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary

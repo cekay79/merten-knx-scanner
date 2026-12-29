@@ -1,4 +1,4 @@
-# Merten KNX Scanner
+# Gerstmayr Residence Controller
 
 Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine lokale KNX/IP-Schnittstelle, insbesondere Merten und Schneider Electric InSideControl MEG6500-0113 und MTN6500-0113. Die Suche braucht weder ein ETS-Projekt noch die frühere App-Konfiguration.
 
