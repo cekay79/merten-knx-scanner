@@ -1,10 +1,10 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6.0",
-  "title": "Build #7 (v1.6.0)",
-  "notes": "Lernen → 24 h mithören. Am Regler drei verschiedene Sollwerte einstellen, dann zurückstellen und Sitzung beenden. Unter „Raum zuordnen“ die erkannten Adressen prüfen. Die Kompaktliste unterstützt die Sollwertverschiebung mit separater Freigabe und Rückmeldung.",
+  "versionCode": 8,
+  "versionName": "1.6.1",
+  "title": "Build #8 (v1.6.1)",
+  "notes": "Die Isttemperatur zeigt jetzt die letzte Empfangszeit. Bei älteren Werten erscheint zusätzlich das Datum. Nach mehr als 30 Minuten ohne neuen Istwert wird die Zeit orange. Auch eine unveränderte Temperatur aktualisiert die Uhrzeit bei jedem Empfang.",
   "apkFileName": "merten-knx-scanner.apk",
   "apkSizeBytes": 2819053,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=7",
-  "publishedAt": "2026-12-28T22:37:33Z"
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=8",
+  "publishedAt": "2026-12-29T10:36:23Z"
 }
