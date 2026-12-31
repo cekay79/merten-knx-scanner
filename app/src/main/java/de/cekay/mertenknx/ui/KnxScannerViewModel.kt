@@ -73,6 +73,7 @@ class KnxScannerViewModel(application: Application) : AndroidViewModel(applicati
     internal val exports = LogExporter(application, viewModelScope)
     private var scanJob: Job? = null
     val bus = (application as MertenKnxApp).bus
+    internal val backups = BackupController(application, bus, viewModelScope)
     internal val controls = RoomController(bus, viewModelScope) { device, link ->
         KnxDiagnosticClient.observeControlBus(application, device, link)
     }

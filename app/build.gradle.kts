@@ -14,8 +14,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "de.cekay.mertenknx.learning.OfflineRunner"
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.8.3"
+        versionCode = 14
+        versionName = "1.9.0"
 
         buildConfigField("String", "GITHUB_REPO", "\"cekay79/merten-knx-scanner\"")
         buildConfigField("String", "OTA_RELEASE_TAG", "\"ota\"")
@@ -67,6 +67,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.gson)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

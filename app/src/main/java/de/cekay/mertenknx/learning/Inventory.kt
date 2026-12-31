@@ -21,6 +21,13 @@ internal data class Inventory(
     val permissions: Map<String, Permission> = emptyMap(),
     val bindings: List<RoomBinding> = emptyList()
 ) {
+    // Only the private per-gateway file may retain approvals. The same projection is
+    // applied to the entire merge result, including unchanged local addresses.
+    fun withoutApprovals(): Inventory = copy(
+        permissions = emptyMap(),
+        groups = groups.map { if (it.confirmedShift == null) it else it.copy(confirmedShift = null) }
+    )
+
     fun encode(): String {
         val records = JSONArray()
         for (item in assignments) records.put(JSONObject()
@@ -44,7 +51,12 @@ internal data class Inventory(
     }
 
     companion object {
-        fun decode(raw: String): Inventory {
+        fun decode(raw: String): Inventory = decode(raw, local = true)
+
+        // Called only after validating the backup envelope and bounding input sizes.
+        fun decodeBackupPayload(raw: String): Inventory = decode(raw, local = false).withoutApprovals()
+
+        private fun decode(raw: String, local: Boolean): Inventory {
             val root = JSONObject(raw)
             val observations = root.getJSONArray("groups")
             val items = root.getJSONArray("assignments")
@@ -56,7 +68,7 @@ internal data class Inventory(
                 val item = items.getJSONObject(i)
                 val key = item.optString("controlGateway")
                 val kind = ControlKind.entries.firstOrNull { it.name == item.optString("controlKind") }
-                if (kind != null && key.isNotBlank()) {
+                if (local && kind != null && key.isNotBlank()) {
                     permissions[item.getString("address")] = Permission(key, kind)
                 }
                 val type = FunctionType.valueOf(item.getString("type"))
@@ -73,6 +85,7 @@ internal data class Inventory(
                 .associateBy { it.address }
             val unique = assigned.groupBy { it.address }.mapNotNull { it.value.singleOrNull() }
             val bindings = decodeBindings(root, unique, permissions)
+            if (permissions.isEmpty()) return Inventory(byAddress.values.toList(), unique, bindings = bindings)
             val snapshot = LearningState(groups = byAddress.values.toList(), assignments = unique, bindings = bindings)
             val valid = unique.mapNotNull { item ->
                 if (item.type == FunctionType.OFFSET && snapshot.checkedBase(item) == null) return@mapNotNull null

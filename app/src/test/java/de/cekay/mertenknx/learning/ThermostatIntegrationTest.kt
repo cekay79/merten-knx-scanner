@@ -54,6 +54,25 @@ class ThermostatIntegrationTest {
     }
 
     @Test
+    fun portableBackupKeepsTheRegulatorPairWithoutApprovalsOrRequiredObservations() {
+        val scan = accepted()
+        assertTrue(scan.approve(scan.item(offset), ControlKind.OFFSET))
+        val text = InventoryBackup.encode(scan.state.value)
+        val restored = InventoryBackup.read(text.byteInputStream(), gateway).inventory
+        assertEquals(scan.snapshot().copy(permissions = emptyMap()), restored)
+        assertNull(session(restored).item(offset).approved)
+        val broken = org.json.JSONObject(text)
+        val bindings = broken.getJSONObject("inventory").getJSONArray("bindings")
+        bindings.remove((0 until bindings.length()).single { bindings.getJSONObject(it).getString("slot") == "TARGET" })
+        assertThrows(Exception::class.java) {
+            InventoryBackup.read(broken.toString().byteInputStream(), gateway)
+        }
+        scan.clearObservations()
+        val cleared = InventoryBackup.encode(scan.state.value)
+        assertEquals(scan.snapshot(), InventoryBackup.read(cleared.byteInputStream(), gateway).inventory)
+    }
+
+    @Test
     fun reviewAndExplicitApprovalWorkInAllReadModes() {
         for (mode in SessionMode.entries) {
             val scan = learn(mode)

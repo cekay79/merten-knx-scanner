@@ -53,7 +53,7 @@ class BusMonitorService : Service() {
             return reject(startId)
         }
         if (bus.token != token) {
-            if (bus.token != null || flags and START_FLAG_REDELIVERY == 0) return reject(startId)
+            if (bus.session.restoring || bus.token != null || flags and START_FLAG_REDELIVERY == 0) return reject(startId)
             val device = runCatching {
                 KnxInventoryRepository.jsonToDevice(JSONObject(requireNotNull(intent.getStringExtra("gateway"))))
             }.getOrNull() ?: return reject(startId)

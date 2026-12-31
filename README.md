@@ -27,6 +27,22 @@ Unter **Zuhause → Zahnrad → Reglerzuordnung** siehst du die ausgewählten R�
 - Eine Verschiebung ohne Sollwert im selben Raum bleibt gesperrt, auch wenn in der Küche ein vollständiges Paar vorliegt. Ein absoluter Sollwert kann dagegen allein verwendet werden. Die Auswahl sagt nichts über eine Schreibfreigabe aus.
 - Beim Istwert hat das Wohnzimmer Vorrang, beim Heizstellwert der Raum des ausgewählten Reglers. Fehlt die jeweilige Zuordnung, kann der andere Raum den Anzeigewert liefern. Die Lichtschalter bleiben getrennt.
 
+## Lerndaten lokal sichern und wiederherstellen
+
+1. **Zahnrad → Lernen** öffnen, die KNX-Schnittstelle wählen und eine laufende Aufnahme beenden.
+2. Unter **Gruppenadressen → Sichern und wiederherstellen** mit **Sicherung speichern** eine lokale JSON-Datei anlegen. Die Datei enthält Gruppenstatistiken mit letzten Werten und Absendern, Funktionsnamen, Raumzuordnungen, Rückmeldeadressen und Reglerprofile. Sie ist unverschlüsselt. Geschützt aufbewahren und nur vertrauenswürdige Dateien öffnen.
+3. Auf dem Zielgerät dieselbe Schnittstelle wählen und **Sicherung öffnen** antippen. Die Vorschau zeigt Datum, Umfang, Änderungen, Konflikte und die Anzahl der zu widerrufenden Freigaben. **Abbrechen** lässt den Bestand unverändert. Nach Änderungen seit der Vorschau muss die Datei erneut geprüft werden.
+4. **Ergänzen** fügt neue Einträge hinzu. Bereits vorhandene Beobachtungen behalten ihre Werte und Zähler. Widersprüche bei Adressen, Funktionen oder Raumplätzen, neu konkurrierende Regler in Wohnzimmer und Küche sowie überschrittene Kapazitäten sperren das Ergänzen.
+5. **Ersetzen … → Jetzt ersetzen** übernimmt den gesamten Dateistand für diese Schnittstelle. Vorher eine eigene Sicherung anlegen. Die Vorschau weist auf entfallende Zuordnungen hin.
+
+**Beide Importarten widerrufen alle lokalen Schreibfreigaben der ausgewählten Schnittstelle**, auch für unveränderte Adressen. Offene Lernvorschläge und Bestätigungen von Sollwertverschiebungen entfallen. Adressen und Datenpunkttypen prüfen und bei Bedarf über **Zahnrad → Alle Funktionen → Freigeben** einzeln neu bestätigen. Der Import sendet keine Telegramme.
+
+### Dateiformat und Sicherheitsgrenze
+
+Das UTF-8-Format enthält `format` mit dem Wert `de.cekay.mertenknx.inventory`, `version` als Ganzzahl 1, `createdAt` als UTC-Zeitpunkt, `gateway` und `inventory` mit `groups`, `assignments` und `bindings`. Der Gateway-Fingerabdruck (SHA-256 von `controlKey()`, Base64url ohne Padding) schützt vor Verwechslungen. Er ist keine Signatur. Bei abweichender Gerätekennung, auch bei einer geänderten IP als Ersatzkennung, wird der Import abgelehnt. Die App fordert im Android-Dateidialog lokale Speicherorte an und lädt die Sicherung nicht automatisch hoch.
+
+Nur die private Inventardatei in `noBackupFilesDir` darf beim normalen App-Start geprüfte Freigaben laden. Ein Export enthält weder `controlKind` noch `controlGateway` oder `confirmedShift`. Eingeschleuste Freigabefelder werden vor dem Einlesen entfernt und in der Vorschau gezählt. Der Import verwirft die Freigaben zusätzlich beim Dekodieren und vor dem Speichern. Es gelten 2 MiB pro Datei, 512 Beobachtungen und 4096 Funktionen. Benannte Funktionen bleiben auch ohne Beobachtungen erhalten. Unversionierte Inventardateien, unbekannte Versionen, doppelte Schlüssel, ungültige Zuordnungen und unvollständige Reglerpaare werden abgewiesen.
+
 ## InSideControl nach einem Routerwechsel finden
 
 1. Das Smartphone mit dem Heim-WLAN verbinden. WLAN und Ethernet-Anschluss des Gateways müssen für die lokale Multicast-Suche zur selben Multicast-Domäne gehören. Die sichtbaren LEDs für LAN und KNX geben Hinweise auf Verbindung und Busspannung.

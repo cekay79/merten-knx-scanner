@@ -203,6 +203,9 @@ fun MertenKnxScreen(
         scope.launch { snackbarHostState.showSnackbar(toastMessage) }
     }
 
+    BackupHost(vm.backups, learning) { message ->
+        scope.launch { snackbarHostState.showSnackbar(message) }
+    }
     LogExportHost(vm.exports) { message ->
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
@@ -281,7 +284,8 @@ fun MertenKnxScreen(
                 modifier = Modifier.padding(innerPadding),
                 devices = uiState.devices,
                 state = learning,
-                actions = vm.bus
+                actions = vm.bus,
+                onBackup = vm.backups::show
             )
 
             ExpertPage.OTA -> OtaAndCloudTabContent(
