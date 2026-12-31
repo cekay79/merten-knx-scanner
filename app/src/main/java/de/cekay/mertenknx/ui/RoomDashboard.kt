@@ -15,6 +15,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -76,6 +79,7 @@ private fun ControlItem.switchConflictText(): String? {
         "Prüfe die Licht-Rückmeldung in der Raumzuordnung."
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RoomDashboard(
     modifier: Modifier,
@@ -142,13 +146,27 @@ internal fun RoomDashboard(
                 .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        BoxWithConstraints(Modifier.widthIn(max = 920.dp).fillMaxWidth().weight(1f)) {
+        val pull = rememberPullToRefreshState()
+        val connecting = state.active && !state.connected
+        // Even a read with no eligible addresses must let Material settle the indicator.
+        var requested by remember { mutableStateOf(false) }
+        val refreshing = requested || connecting || state.sync.running
+        LaunchedEffect(requested) { if (requested) requested = false }
+        BoxWithConstraints(Modifier.widthIn(max = 920.dp).fillMaxWidth().weight(1f)
+            .pullToRefresh(isRefreshing = refreshing, state = pull, enabled = editable && !connecting) {
+                requested = true
+                // Recheck on release. Connecting already triggers the first read in RoomController.
+                when {
+                    online -> actions.refresh()
+                    editable && !state.active -> actions.connect()
+                }
+            }) {
             val scale = LocalDensity.current.fontScale
             val columns = if (maxWidth >= 710.dp * scale.coerceIn(1f, 1.25f)) 2 else 1
             val cellWidth = (maxWidth - 24.dp - 12.dp * (columns - 1)) / columns
             val stacked = cellWidth < 326.dp * scale.coerceAtLeast(1f)
             val icons = cellWidth >= 386.dp * scale.coerceAtLeast(1f) || stacked
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+            Column(Modifier.fillMaxSize().testTag("home.rooms").verticalScroll(rememberScrollState()).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 dashboardRooms.chunked(columns).forEach { groups ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -200,6 +218,9 @@ internal fun RoomDashboard(
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 10.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
+            PullToRefreshDefaults.Indicator(
+                state = pull, isRefreshing = refreshing, modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
     }
 

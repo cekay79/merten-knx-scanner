@@ -6,6 +6,8 @@ Android-App zum Finden, Anlernen und Bedienen von KNX-Funktionen über eine loka
 
 Die App öffnet die weiße **Zuhause**-Übersicht. **Verbinden** startet die Steuerverbindung und die Statusabfrage. Das Öffnen der App schaltet keine Leuchten und ändert keinen Sollwert. Bei einer laufenden Aufnahme führt **Zur Sitzung** direkt zum Lernmodus.
 
+Ab **1.9.1** kannst du die Raumliste in **Zuhause** am oberen Rand nach unten ziehen und loslassen. Bei bestehender Verbindung startet die gleiche Statusabfrage wie mit **Aktualisieren**. Sonst verbindet sich die App zuerst mit dem ausgewählten Gateway und liest die Werte einmal aus. Während einer Lesesitzung, beim Laden, Verbinden, Aktualisieren oder Senden startet die Geste keine weitere Aktion. Die Wischgeste schaltet keine Geräte.
+
 Über das **Zahnrad oben rechts → Experten** erreichst du **Alle Funktionen**, **Anlagen**, **Live-Bus**, **Lernen** und **OTA & Cloud**. Dort kannst du auch das Gateway wechseln. Der Zurück-Pfeil in den Werkzeugen oder die Android-Zurück-Geste führt zur Übersicht. Beim Wechsel aus der Bedienung in ein anderes Werkzeug endet die Steuerverbindung. Eine aktive Lesesitzung läuft weiter.
 
 Die Übersicht zeigt die Bereiche in dieser Reihenfolge, auf breiten Displays zeilenweise in zwei Spalten.
