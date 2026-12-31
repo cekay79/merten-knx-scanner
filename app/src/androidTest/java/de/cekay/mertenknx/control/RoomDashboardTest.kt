@@ -49,11 +49,15 @@ class RoomDashboardTest {
     private val temp = item(RoomSlot.TARGET, "1/1/3", ControlKind.SETPOINT, 210)
     private var state by mutableStateOf(ControlState(gateway = gateway, items = listOf(lamp, sensor, temp)))
     private val sends = mutableListOf<Pair<String, Int>>()
+    private var connections = 0
     private var refreshes = 0
 
     private val fake = object : DashboardActions {
         override fun select(device: DiscoveredKnxDevice) { error("Unexpected selection") }
-        override fun connect() { state = state.copy(active = true, connected = true) }
+        override fun connect() {
+            connections++
+            state = state.copy(active = true, connected = true)
+        }
         override fun refresh() { refreshes++ }
         override fun disconnect() { state = state.copy(active = false, connected = false) }
         override fun approve(item: ControlItem, kind: ControlKind?) {
@@ -78,6 +82,55 @@ class RoomDashboardTest {
     }
     private fun node(tag: String) = ui.onNodeWithTag(tag)
     private fun tap(tag: String) = node(tag).performScrollTo().performClick()
+    private fun pullRooms() = node("home.rooms").performTouchInput {
+        swipeDown(startY = height * 0.06f, endY = height * 0.94f, durationMillis = 450)
+    }
+
+    @Test
+    fun pullConnectsOnceThenRefreshesTheExistingConnectionWithoutWriting() {
+        fake.bind(room, RoomSlot.LIGHT, lamp, gateway.controlKey())
+        fake.approve(lamp, ControlKind.SWITCH)
+        show()
+        node("home.rooms").performTouchInput {
+            swipeDown(startY = height * 0.25f, endY = height * 0.32f, durationMillis = 250)
+        }
+        ui.runOnIdle { assertEquals(0, connections) }
+        pullRooms()
+        ui.runOnIdle {
+            assertEquals(1, connections)
+            // The real controller starts its own initial status read on connection.
+            assertEquals(0, refreshes)
+            assertTrue(sends.isEmpty())
+        }
+        pullRooms()
+        ui.runOnIdle {
+            assertEquals(1, connections)
+            assertEquals(1, refreshes)
+            assertTrue(sends.isEmpty())
+            assertEquals(ControlKind.SWITCH, state.linked(room, RoomSlot.LIGHT)?.approved)
+        }
+    }
+
+    @Test
+    fun pullDoesNothingWithoutAGatewayOrDuringOtherOperations() {
+        val idle = state
+        val online = idle.copy(active = true, connected = true)
+        show()
+        for (unavailable in listOf(
+            idle.copy(gateway = null), idle.copy(loading = true), idle.copy(blocked = true),
+            idle.copy(active = true), online.copy(busyAddress = lamp.assignment.address),
+            online.copy(sync = StatusSync(addresses = listOf(lamp.assignment.address), running = true))
+        )) {
+            ui.runOnIdle { state = unavailable }
+            pullRooms()
+            ui.runOnIdle {
+                assertEquals(unavailable, state)
+                assertEquals(0, connections)
+                assertEquals(0, refreshes)
+                assertTrue(sends.isEmpty())
+            }
+        }
+    }
 
     @Test
     fun selectExistingLightApproveAndUnlinkWithoutErasingSourceOrGrant() {

@@ -1,1 +1,1 @@
-Unter „Lernen → Gruppenadressen“ kannst du deine KNX-Zuordnungen lokal sichern und vor dem Wiederherstellen auf Konflikte prüfen. Beim Import werden alle Schreibfreigaben der gewählten Schnittstelle widerrufen. Das Update selbst lässt deine Freigaben unverändert.
+Ziehe in „Zuhause“ die Raumliste am oberen Rand nach unten und lass los. Die App aktualisiert die Werte oder verbindet sich zuerst mit dem ausgewählten Gateway.
