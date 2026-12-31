@@ -1,10 +1,10 @@
 {
-  "versionCode": 14,
-  "versionName": "1.9.0",
-  "title": "Build #14 (v1.9.0)",
-  "notes": "Unter „Lernen → Gruppenadressen“ kannst du deine KNX-Zuordnungen lokal sichern und vor dem Wiederherstellen auf Konflikte prüfen. Beim Import werden alle Schreibfreigaben der gewählten Schnittstelle widerrufen. Das Update selbst lässt deine Freigaben unverändert.",
+  "versionCode": 15,
+  "versionName": "1.9.1",
+  "title": "Build #15 (v1.9.1)",
+  "notes": "Ziehe in „Zuhause“ die Raumliste am oberen Rand nach unten und lass los. Die App aktualisiert die Werte oder verbindet sich zuerst mit dem ausgewählten Gateway.",
   "apkFileName": "merten-knx-scanner.apk",
   "apkSizeBytes": 2868309,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=14",
-  "publishedAt": "2026-12-31T19:57:23Z"
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=15",
+  "publishedAt": "2026-12-31T20:13:15Z"
 }
