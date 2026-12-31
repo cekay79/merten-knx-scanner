@@ -1,10 +1,10 @@
 {
-  "versionCode": 13,
-  "versionName": "1.8.3",
-  "title": "Build #13 (v1.8.3)",
-  "notes": "Widerspricht die Leseantwort dem letzten Lichtbefehl, siehst du „Ein?“ oder „Aus?“. Tippe auf das Licht für beide Werte und den Absender. Du kannst Ein oder Aus ausdrücklich wählen. Separate Licht-Rückmeldungen bleiben maßgeblich.",
+  "versionCode": 14,
+  "versionName": "1.9.0",
+  "title": "Build #14 (v1.9.0)",
+  "notes": "Unter „Lernen → Gruppenadressen“ kannst du deine KNX-Zuordnungen lokal sichern und vor dem Wiederherstellen auf Konflikte prüfen. Beim Import werden alle Schreibfreigaben der gewählten Schnittstelle widerrufen. Das Update selbst lässt deine Freigaben unverändert.",
   "apkFileName": "merten-knx-scanner.apk",
-  "apkSizeBytes": 2835541,
-  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=13",
-  "publishedAt": "2026-12-29T21:54:21Z"
+  "apkSizeBytes": 2868309,
+  "apkDownloadUrl": "https://github.com/cekay79/merten-knx-scanner/raw/ota/merten-knx-scanner.apk?v=14",
+  "publishedAt": "2026-12-31T19:57:23Z"
 }
