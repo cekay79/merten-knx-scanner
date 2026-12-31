@@ -97,7 +97,7 @@ internal class LearningSession {
     }
 
     fun select(device: DiscoveredKnxDevice) {
-        if (data.active) return
+        if (data.active || restoring) return
         if (device.id == data.gateway?.id) {
             data = data.copy(gateway = device)
         } else {
@@ -110,6 +110,27 @@ internal class LearningSession {
     fun loaded(inventory: Inventory) {
         data = data.copy(groups = inventory.groups, assignments = inventory.assignments,
             permissions = inventory.permissions, bindings = inventory.bindings, loading = false)
+    }
+
+    var restoring = false
+        private set
+
+    // The controller holds the same disk mutex used by load/flush. Block all editors and
+    // controls via loading until the checked atomic write has completed.
+    suspend fun restoreInventory(preview: RestorePreview, replace: Boolean, write: suspend (Inventory) -> Unit) {
+        val next = preview.confirmed(data, replace)
+        restoring = true
+        data = data.copy(loading = true)
+        try {
+            write(next)
+            clearCapture()
+            resetDetector()
+            loaded(next)
+            storageError(null)
+        } finally {
+            restoring = false
+            if (data.loading) data = data.copy(loading = false)
+        }
     }
 
     fun storageError(message: String?) { data = data.copy(storageError = message) }
@@ -338,6 +359,7 @@ internal class LearningSession {
     }
 
     fun remove(address: String) {
+        if (data.loading) return
         if (data.assignments.any { it.profile?.target == address }) {
             return error("Bitte zuerst die Sollwertverschiebung unter Lernen entfernen.")
         }
@@ -347,6 +369,7 @@ internal class LearningSession {
     }
 
     fun clearObservations() {
+        if (data.loading) return
         resetDetector()
         clearCapture()
         data = data.copy(groups = emptyList(), permissions = emptyMap())

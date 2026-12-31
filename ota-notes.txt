@@ -1,1 +1,1 @@
-Widerspricht die Leseantwort dem letzten Lichtbefehl, siehst du „Ein?“ oder „Aus?“. Tippe auf das Licht für beide Werte und den Absender. Du kannst Ein oder Aus ausdrücklich wählen. Separate Licht-Rückmeldungen bleiben maßgeblich.
+Unter „Lernen → Gruppenadressen“ kannst du deine KNX-Zuordnungen lokal sichern und vor dem Wiederherstellen auf Konflikte prüfen. Beim Import werden alle Schreibfreigaben der gewählten Schnittstelle widerrufen. Das Update selbst lässt deine Freigaben unverändert.

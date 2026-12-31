@@ -32,7 +32,8 @@ fun LearningScreen(
     modifier: Modifier,
     devices: List<DiscoveredKnxDevice>,
     state: LearningState,
-    actions: LearningActions
+    actions: LearningActions,
+    onBackup: (() -> Unit)? = null
 ) {
     val gatewayId = state.gateway?.id
     val context = LocalContext.current
@@ -225,6 +226,10 @@ fun LearningScreen(
             LearningPanel {
                 Text("Gruppenadressen", style = MaterialTheme.typography.titleMedium)
                 Hint("${observed.size} beobachtet · ${assigned.size} zugeordnet · nur für diese Schnittstelle")
+                if (onBackup != null) {
+                    OutlinedButton(onClick = onBackup, enabled = state.gateway != null && !state.loading && !state.active,
+                        modifier = Modifier.fillMaxWidth()) { Text("Sichern und wiederherstellen") }
+                }
                 if (state.loading) {
                     Hint("Lade lokale Daten …")
                 } else if (assigned.isEmpty() && observed.isEmpty()) {

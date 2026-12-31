@@ -11,6 +11,7 @@ import de.cekay.mertenknx.knx.NetworkEnvironmentInspector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +37,7 @@ class BusController(private val app: Application) : LearningActions {
 
     override fun select(device: DiscoveredKnxDevice) {
         val old = state.value
-        if (old.active) return
+        if (old.active || session.restoring) return
         if (old.gateway?.id == device.id) {
             session.select(device)
             return
@@ -93,7 +94,23 @@ class BusController(private val app: Application) : LearningActions {
         }
     }
 
+    internal suspend fun restoreInventory(preview: RestorePreview, replace: Boolean) {
+        disk.withLock {
+            // Once confirmed, complete the write and the in-memory swap together even if
+            // the activity is destroyed. A queued flush must not overwrite the restoration.
+            withContext(NonCancellable) {
+                val gateway = requireNotNull(preview.before.gateway)
+                session.restoreInventory(preview, replace) { next ->
+                    withContext(Dispatchers.IO) { InventoryFile(app.noBackupFilesDir, gateway.id).write(next) }
+                    previous = next
+                    fileFailed = false
+                }
+            }
+        }
+    }
+
     override fun start(mode: SessionMode) {
+        if (session.restoring) return
         val device = state.value.gateway ?: return
         if (state.value.active) return
         if (!NetworkEnvironmentInspector.isValidTargetIpv4(device.ipAddress) || device.port !in 1..65535)
